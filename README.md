@@ -101,9 +101,9 @@ Copy `server/.env.example` to `.env`. Configure only the providers you want enab
 | Variable | Purpose |
 |---|---|
 | `DEFAULT_MODEL` | Server fallback model; defaults to `deepseek-v4.1-flash` |
-| `MOONSHOT_API_KEY` | Enables Kimi |
-| `ZHIPU_API_KEY` | Enables GLM models |
-| `DEEPSEEK_API_KEY` | Enables DeepSeek; remains supported during migration |
+| `MOONSHOT_API_KEY` / `MOONSHOT_BASE_URL` | Enables Kimi and optionally overrides its API base URL |
+| `ZHIPU_API_KEY` / `ZHIPU_BASE_URL` | Enables GLM models and optionally overrides the API base URL (including Coding Plan endpoints) |
+| `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` | Enables DeepSeek; key remains supported during migration and base URL is overridable |
 | `QWEN_BASE_URL` / `QWEN_API_KEY` | Qwen local or hosted OpenAI-compatible endpoint |
 | `OPENAI_COMPAT_BASE_URL` / `OPENAI_COMPAT_API_KEY` | Optional gateway override for all catalog models |
 | `*_MODEL_ID` | Optional upstream model identifier overrides |
@@ -126,8 +126,11 @@ KNOWN_INSTALL_TOKEN_HASHES=
 VALKEY_URL=redis://localhost:6379
 
 MOONSHOT_API_KEY=
+MOONSHOT_BASE_URL=https://api.moonshot.ai/v1
 ZHIPU_API_KEY=
+ZHIPU_BASE_URL=https://api.z.ai/api/paas/v4
 DEEPSEEK_API_KEY=
+DEEPSEEK_BASE_URL=https://api.deepseek.com
 QWEN_BASE_URL=
 QWEN_API_KEY=
 QWEN_ALLOW_ANONYMOUS=false
