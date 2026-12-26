@@ -111,7 +111,7 @@ Copy `server/.env.example` to `.env`. Configure only the providers you want enab
 | `LLM_MAX_PER_SECOND` | Shared request pacing per provider |
 | `KNOWN_INSTALL_TOKEN_HASHES` | Comma-separated SHA-256 hashes of authorized install tokens |
 | `VALKEY_URL` | Redis-compatible cache and pub/sub connection |
-| `RATE_LIMIT_*_PER_MINUTE` | Optional model-tier request budgets; tier-specific enforcement can be enabled at the API layer |
+| `RATE_LIMIT_*_PER_MINUTE` | Per-install request budgets enforced by model tier through Valkey (or process-local fallback) |
 
 The exact environment template is:
 
@@ -188,12 +188,12 @@ Use **Command Palette → Susie: Rotate Install Token** to generate a new token.
 
 Valkey cache keys include the feature namespace, resolved provider, canonical model ID and SHA-256 hash of the prompt/message content. Identical prompts sent to different models or providers cannot collide.
 
-Long-running task notifications use a Valkey pub/sub channel scoped to the SHA-256 install-token hash. A WebSocket connection is authenticated independently and subscribes only to its own install channel. A client must reconnect with the same token from SecretStorage after a transient disconnect.
+Long-running task notifications use a Valkey pub/sub channel scoped to the SHA-256 install-token hash. A WebSocket connection is authenticated independently and subscribes only to its own install channel. The server accepts reconnects using the same SecretStorage-backed Bearer token. The current extension source does not yet instantiate a WebSocket client; the authenticated gateway/pub-sub contract is ready for that client integration.
 
 ## Provider compatibility notes
 
 - **Kimi K2.6:** the adapter accepts OpenAI-compatible multimodal content-part arrays, including `image_url`; official Kimi API supports image and video content. Third-party vLLM/SGLang deployments may support a narrower subset, so verify image/video payload types against the chosen endpoint. Thinking mode is enabled by default by the official API.
-- **GLM-5.1:** the current Z.ai model page lists text-only input, streaming and structured JSON output, and describes multiple thinking modes; confirm the exact account-specific API fields before enabling a reasoning override. **GLM-5.3:** the published API guidance specifies `thinking: {"type":"enabled"}` and `reasoning_effort` values `low`, `high`, or `max` (default `max`); the registry currently applies `max`.
+- **GLM-5.1:** the current Z.ai API guide uses `thinking: {"type":"enabled"}` and supports streaming and structured JSON output. The registry enables thinking but leaves any reasoning-effort override unset. **GLM-5.3:** the published API guidance specifies `thinking: {"type":"enabled"}` and `reasoning_effort` values `low`, `high`, or `max` (default `max`); the registry currently applies `max`.
 - **DeepSeek V4.1 Flash:** the legacy `DEEPSEEK_API_KEY` remains the credential fallback. The current API model ID is `deepseek-flash` (served by V4.1 Flash); the canonical Susie ID remains `deepseek-v4.1-flash`. The adapter uses the documented base URL `https://api.deepseek.com` and enables thinking with `reasoning_effort: high`.
 - **Qwen3.8-27B:** set `QWEN_BASE_URL` to the OpenAI-compatible server's base URL (normally including `/v1`). The upstream Hugging Face/vLLM model ID is `Qwen/Qwen3.8-27B`; the adapter sends Qwen's `chat_template_kwargs` and `reasoning_effort: xhigh` defaults. Ollama-compatible servers may require a different model tag and may ignore Qwen-specific template fields. Anonymous local endpoints require explicit `QWEN_ALLOW_ANONYMOUS=true`.
 - **Gateway routing:** setting `OPENAI_COMPAT_BASE_URL` takes precedence over direct provider endpoints and uses `OPENAI_COMPAT_API_KEY`; the gateway must recognize each configured upstream model ID.
