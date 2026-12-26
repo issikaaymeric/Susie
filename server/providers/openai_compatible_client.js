@@ -21,7 +21,7 @@ export async function completeWithMetadata(prompt, options = {}) {
   if (!resolved.configured) throw new ProviderConfigurationError(resolved.id);
   const payload = {
     model: resolved.upstreamModel,
-    messages: [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }],
+    messages: prompt.messages || [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }],
     ...resolved.requestOptions,
     max_tokens: options.maxTokens || 1024,
     ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
