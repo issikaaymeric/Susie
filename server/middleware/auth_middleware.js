@@ -1,44 +1,21 @@
-/**
- * Development authentication middleware.
- *
- * Authentication is temporarily disabled so the VS Code extension can
- * communicate with the deployed backend without registering install tokens.
- *
- * WARNING:
- * Do not use this in production. Re-enable authentication before releasing
- * the extension publicly.
- *
- * @param {import('fastify').FastifyRequest} request
- * @param {import('fastify').FastifyReply} reply
- */
 import crypto from 'crypto';
-
 const BEARER_PREFIX = 'Bearer ';
-
-/**
- * @param {import('fastify').FastifyRequest} request
- * @returns {string | null}
- */
 export function getInstallTokenHashFromRequest(request) {
-  const authorization = request.headers?.authorization || request.headers?.Authorization;
-  if (!authorization || typeof authorization !== 'string' || !authorization.startsWith(BEARER_PREFIX)) {
-    return null;
-  }
-
+  const authorization = request.headers?.authorization;
+  if (typeof authorization !== 'string' || !authorization.startsWith(BEARER_PREFIX)) return null;
   const token = authorization.slice(BEARER_PREFIX.length).trim();
-  if (!token) {
-    return null;
-  }
-
-  return crypto.createHash('sha256').update(token).digest('hex');
+  return token ? crypto.createHash('sha256').update(token).digest('hex') : null;
 }
-
+export function isKnownInstallTokenHash(hash) {
+  if (!hash) return false;
+  const allowed = (process.env.KNOWN_INSTALL_TOKEN_HASHES || '').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
+  return allowed.includes(hash.toLowerCase());
+}
 export async function authMiddleware(request, reply) {
-  const installTokenHash = getInstallTokenHashFromRequest(request);
-  if (!installTokenHash) {
-    reply.status(401).send({ error: 'UNAUTHORIZED' });
+  const hash = getInstallTokenHashFromRequest(request);
+  if (!hash || !isKnownInstallTokenHash(hash)) {
+    reply.status(401).send({ error: 'UNAUTHORIZED', message: 'Install token is not registered.' });
     return;
   }
-
-  request.installTokenHash = installTokenHash;
+  request.installTokenHash = hash;
 }
