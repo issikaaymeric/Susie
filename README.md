@@ -1,401 +1,233 @@
 # Susie
 
-> A DeepSeek-powered AI coding assistant for VS Code, backed by a secure Fastify server.
+> A multi-model AI coding assistant for VS Code, backed by a secure Fastify API.
 
 ![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)
 ![Fastify](https://img.shields.io/badge/Server-Fastify-000000?logo=fastify&logoColor=white)
 ![Node](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)
 ![Valkey](https://img.shields.io/badge/Cache%20%26%20PubSub-Valkey%2FRedis-DC382D?logo=redis&logoColor=white)
-![WebSocket](https://img.shields.io/badge/Realtime-WebSockets-4A90D9)
 
-Susie is a VS Code extension backed by a Fastify server. Its AI coding features use the **DeepSeek chat completions API**. The extension authenticates with a **per-install token** (never stored in plaintext on the server) and receives **real-time notifications** over WebSockets for long-running tasks.
-
-## Table of Contents
-
-- [Architecture](#architecture)
-- [Project Structure](#project-structure)
-- [Quick Start](#quick-start)
-- [Server Setup](#server-setup)
-- [Extension Setup](#extension-setup)
-- [Configuration](#configuration)
-- [Authentication Flow](#authentication-flow)
-- [Real-Time Notifications](#real-time-notifications)
-- [Production Checklist](#production-checklist)
-- [Deployment](#deployment)
-- [Troubleshooting](#troubleshooting)
-- [License](#license)
-
----
+Susie provides code analysis, correction, autocomplete, and chat through a VS Code extension. A server-side model registry routes requests to configured AI providers or an optional OpenAI-compatible gateway. Provider credentials remain on the server. Each extension installation authenticates with a unique Bearer token stored in VS Code SecretStorage.
 
 ## Architecture
 
-High-level view of the system and how its parts connect:
-
 ```mermaid
 flowchart LR
-    subgraph Client["Developer machine"]
-        EXT["VS Code Extension<br/>(esbuild bundle)"]
-        SS[("SecretStorage<br/>install token")]
-        EXT --- SS
-    end
-
-    subgraph Backend["Backend"]
-        API["Fastify API Server"]
-        AUTH["Auth middleware<br/>SHA-256 hash lookup"]
-        WS["WebSocket gateway"]
-        API --- AUTH
-        API --- WS
-    end
-
-    subgraph Infra["Infrastructure"]
-        VK[("Valkey / Redis<br/>cache + pub/sub")]
-        DB[("Installs registry<br/>env var today, DB in prod")]
-    end
-
-    DS["DeepSeek API<br/>(chat completions)"]
-
-    EXT -- "HTTPS + Bearer token" --> API
-    EXT <-- "WebSocket (notifications)" --> WS
-    AUTH -. "verify hash" .-> DB
-    API -- "prompts / completions" --> DS
-    API <-- "cache" --> VK
-    API -- "publish task updates" --> VK
-    VK -- "subscribe (per install)" --> WS
+  subgraph Client["Developer machine"]
+    EXT["VS Code extension"]
+    SS[("SecretStorage")]
+    EXT --- SS
+  end
+  subgraph API["Fastify API"]
+    AUTH["SHA-256 install-token verification"]
+    ROUTER["Model registry and router"]
+    WS["Authenticated WebSocket gateway"]
+    EXT -->|"HTTPS + Bearer"| AUTH
+    AUTH --> ROUTER
+    EXT <-->|"WSS + Bearer"| WS
+  end
+  subgraph Providers["Model providers"]
+    K["Moonshot · Kimi"]
+    Z["Z.ai · GLM"]
+    D["DeepSeek"]
+    Q["Qwen / local endpoint"]
+    GW["Optional OpenAI-compatible gateway"]
+  end
+  VK[("Valkey / Redis<br/>model-aware cache + install pub/sub")]
+  ROUTER --> K
+  ROUTER --> Z
+  ROUTER --> D
+  ROUTER --> Q
+  ROUTER -. optional routing .-> GW
+  ROUTER <--> VK
+  WS <--> VK
 ```
 
 ### Components
 
 | Component | Responsibility |
-|-----------|----------------|
-| **VS Code Extension** | UI, commands, token generation, request/notification client |
-| **Fastify Server** | REST API, authentication, DeepSeek API calls, WebSocket gateway |
-| **Valkey / Redis** | Response caching, pub/sub channel for task updates |
-| **Install registry** | Maps hashed tokens to valid installs (`KNOWN_INSTALL_TOKEN_HASHES` for now) |
-| **DeepSeek API** | LLM chat completions that power the AI coding features |
+|---|---|
+| VS Code extension | Model selection, status bar, commands, code actions, chat, token lifecycle |
+| Fastify API | REST endpoints, install authentication, request validation, provider routing |
+| Model registry | Canonical model IDs, aliases, provider configuration and capability discovery |
+| OpenAI-compatible adapter | Chat completions, timeouts, JSON parsing, optional SSE streaming |
+| Valkey / Redis | Cache keyed by feature, provider, canonical model and SHA-256 prompt hash; per-install pub/sub |
+| Install registry | SHA-256 token-hash allowlist today; database-backed lookup can replace it later |
 
----
+## Supported models
 
-## Project Structure
+| Canonical ID | Provider | Default routing |
+|---|---|---|
+| `kimi-k2.6` | Moonshot AI | `https://api.moonshot.ai/v1` |
+| `glm-5.1` | Zhipu / Z.ai | `https://api.z.ai/api/paas/v4` |
+| `glm-5.3` | Zhipu / Z.ai | `https://api.z.ai/api/paas/v4` |
+| `deepseek-v4.1-flash` | DeepSeek | `https://api.deepseek.com/v1` |
+| `qwen3.8-27b` | Qwen / self-hosted | Set `QWEN_BASE_URL` |
 
-```
-susie/
-├── server/       # Fastify API server
-└── extension/    # VS Code extension
-```
+The canonical IDs are stable application identifiers. Provider-side model IDs can be overridden with the corresponding `*_MODEL_ID` variables. An optional `OPENAI_COMPAT_BASE_URL` and `OPENAI_COMPAT_API_KEY` route the catalog through a compatible gateway.
 
----
+The API exposes authenticated `GET /v1/models` (and `GET /models`) with each model's enabled state, provider, tier and capabilities. Requests may include an optional canonical `model`; omitted values use `DEFAULT_MODEL`. The server returns the resolved `model` and `provider` in every AI response.
 
-## Quick Start
+## Quick start
+
+Requirements: Node.js 18+, npm, and an optional Valkey/Redis instance.
 
 ```bash
-# 1. Start Valkey (any Redis-compatible instance works)
 docker run -d --name valkey -p 6379:6379 valkey/valkey
-
-# 2. Start the server (Node.js 18+)
-cd server
-npm install
-cp .env.example .env      # then fill in your values
-npm run dev
-
-# 3. Build the extension
-cd ../extension
-npm install
-npm run build
-
-# 4. Press F5 in VS Code to launch the Extension Development Host
-```
-
----
-
-## Server Setup
-
-### Requirements
-
-- **Node.js 18 or newer** (the server uses the built-in `fetch` API)
-- A valid **DeepSeek API key**
-- A running **Valkey/Redis** instance, used for:
-  - caching
-  - publish/subscribe notifications
-  - long-running task updates
-
-Default Valkey connection: `redis://localhost:6379`
-
-### Installation
-
-```bash
 cd server
 npm install
 cp .env.example .env
+# Set at least one provider key, DEFAULT_MODEL and KNOWN_INSTALL_TOKEN_HASHES.
+npm run dev
 ```
 
-### Environment Variables
-
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `DEEPSEEK_API_KEY` | Your DeepSeek API key | `your_deepseek_api_key` |
-| `KNOWN_INSTALL_TOKEN_HASHES` | Comma-separated SHA-256 hashes of allowed install tokens | `token_hash_1,token_hash_2` |
-| `VALKEY_URL` | Valkey/Redis connection string | `redis://localhost:6379` |
-
-### Run
-
-```bash
-npm run dev     # development server
-npm test        # run tests
-```
-
-The server is available at `http://localhost:3000`.
-
----
-
-## Extension Setup
-
-### Installation
+In another terminal:
 
 ```bash
 cd extension
 npm install
 npm run build
+npm test
 ```
 
-This bundles the extension with esbuild into `dist/extension.js`.
+Open the repository in VS Code and press F5 to launch the Extension Development Host.
 
-### Development
+## Server configuration
 
-1. Open the project in VS Code.
-2. Press **F5**.
-3. A new **Extension Development Host** window opens with the extension loaded.
+Copy `server/.env.example` to `.env`. Configure only the providers you want enabled. Do not commit `.env` or place provider keys in extension settings.
 
-### Package as VSIX
+### Environment variables
 
-```bash
-vsce package
+| Variable | Purpose |
+|---|---|
+| `DEFAULT_MODEL` | Server fallback model; defaults to `deepseek-v4.1-flash` |
+| `MOONSHOT_API_KEY` | Enables Kimi |
+| `ZHIPU_API_KEY` | Enables GLM models |
+| `DEEPSEEK_API_KEY` | Enables DeepSeek; remains supported during migration |
+| `QWEN_BASE_URL` / `QWEN_API_KEY` | Qwen local or hosted OpenAI-compatible endpoint |
+| `OPENAI_COMPAT_BASE_URL` / `OPENAI_COMPAT_API_KEY` | Optional gateway override for all catalog models |
+| `*_MODEL_ID` | Optional upstream model identifier overrides |
+| `LLM_TIMEOUT_MS` | Upstream request timeout |
+| `LLM_MAX_PER_SECOND` | Shared request pacing per provider |
+| `KNOWN_INSTALL_TOKEN_HASHES` | Comma-separated SHA-256 hashes of authorized install tokens |
+| `VALKEY_URL` | Redis-compatible cache and pub/sub connection |
+| `RATE_LIMIT_*_PER_MINUTE` | Optional model-tier request budgets; tier-specific enforcement can be enabled at the API layer |
+
+The exact environment template is:
+
+```env
+PORT=3000
+HOST=0.0.0.0
+LOG_LEVEL=info
+DEFAULT_MODEL=deepseek-v4.1-flash
+LLM_TIMEOUT_MS=45000
+LLM_MAX_PER_SECOND=5
+KNOWN_INSTALL_TOKEN_HASHES=
+VALKEY_URL=redis://localhost:6379
+
+MOONSHOT_API_KEY=
+ZHIPU_API_KEY=
+DEEPSEEK_API_KEY=
+QWEN_BASE_URL=
+QWEN_API_KEY=
+QWEN_ALLOW_ANONYMOUS=false
+
+OPENAI_COMPAT_BASE_URL=
+OPENAI_COMPAT_API_KEY=
+
+KIMI_MODEL_ID=kimi-k2.6
+GLM_51_MODEL_ID=glm-5.1
+GLM_53_MODEL_ID=glm-5.3
+DEEPSEEK_MODEL_ID=deepseek-v4.1-flash
+QWEN_MODEL_ID=qwen3.8-27b
+
+RATE_LIMIT_FAST_PER_MINUTE=120
+RATE_LIMIT_STANDARD_PER_MINUTE=60
+RATE_LIMIT_REASONING_PER_MINUTE=30
+RATE_LIMIT_PREMIUM_PER_MINUTE=20
 ```
 
-This generates `susie-x.x.x.vsix`. Install it manually via:
+## VS Code configuration
 
-**Extensions → ⋯ → Install from VSIX...**
-
----
-
-## Configuration
-
-Set the backend URL in your VS Code `settings.json`:
+Example user or workspace `settings.json`:
 
 ```json
 {
-  "mistralAssistant.serverUrl": "http://localhost:3000"
+  "susie.serverUrl": "https://susie-w9xo.onrender.com",
+  "susie.defaultModel": "kimi-k2.6",
+  "susie.taskModels": {
+    "autocomplete": "deepseek-v4.1-flash",
+    "codeBreakdown": "glm-5.1",
+    "codeCorrection": "glm-5.3",
+    "chat": "kimi-k2.6"
+  }
 }
 ```
 
-> **Note:** the setting name `mistralAssistant.serverUrl` is retained for compatibility with existing installations.
+Use **Susie: Select AI Model** or click the Susie model in the status bar to select a model for the current workspace. The extension checks `/v1/models` and only offers models enabled by the server. `susie.taskModels` optionally overrides the default for autocomplete, breakdown, correction and chat.
 
-For production, point this to your hosted server URL (use `https://`).
+### One-time settings migration
 
----
+Existing installations should move their previous backend URL value to `susie.serverUrl`. The per-install token remains in VS Code SecretStorage; it does not need to be regenerated solely because the setting namespace changed.
 
-## Authentication Flow
+## Authentication and token rotation
 
-Susie uses a per-install token. The server never stores raw tokens, only their SHA-256 hashes.
+The extension generates a cryptographically random per-install token and stores it in VS Code `SecretStorage`. Every REST request and WebSocket connection sends `Authorization: Bearer <install-token>`.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Dev as Developer
-    participant Ext as VS Code Extension
-    participant SS as SecretStorage
-    participant API as Fastify Server
-    participant Reg as Install Registry
+The server hashes the token with SHA-256 and compares the hash against `KNOWN_INSTALL_TOKEN_HASHES`. Raw tokens are never stored or logged. To register an installation:
 
-    Note over Ext,SS: First run
-    Ext->>Ext: Generate unique install token
-    Ext->>SS: Store token securely
-
-    Note over Dev,Reg: One-time registration
-    Dev->>Dev: SHA-256 hash of the token
-    Dev->>Reg: Add hash to KNOWN_INSTALL_TOKEN_HASHES
-
-    Note over Ext,API: Every request
-    Ext->>SS: Read token
-    Ext->>API: Request + Authorization: Bearer <token>
-    API->>API: SHA-256(token)
-    API->>Reg: Is hash registered?
-    alt Hash found
-        Reg-->>API: Valid install
-        API-->>Ext: 200 OK
-    else Hash not found
-        Reg-->>API: Unknown
-        API-->>Ext: 401 Unauthorized
-    end
+```bash
+printf %s "YOUR_INSTALL_TOKEN" | sha256sum
 ```
 
-### First Run
+Add the resulting hash (not the raw token) to `KNOWN_INSTALL_TOKEN_HASHES` in the server environment and restart/redeploy the service.
 
-1. The extension activates.
-2. A unique install token is generated.
-3. The token is stored in VS Code `SecretStorage`.
-4. Every request to the server includes the token as a `Bearer` header.
+Use **Command Palette → Susie: Rotate Install Token** to generate a new token. Register its SHA-256 hash on the server before removing the old hash. Rotation invalidates the previous token once its hash is removed.
 
-### Registering an Install
+## Cache and real-time notifications
 
-1. Hash the extension's token with SHA-256, for example:
+Valkey cache keys include the feature namespace, resolved provider, canonical model ID and SHA-256 hash of the prompt/message content. Identical prompts sent to different models or providers cannot collide.
 
-   ```bash
-   echo -n "YOUR_INSTALL_TOKEN" | sha256sum
-   ```
+Long-running task notifications use a Valkey pub/sub channel scoped to the SHA-256 install-token hash. A WebSocket connection is authenticated independently and subscribes only to its own install channel. A client must reconnect with the same token from SecretStorage after a transient disconnect.
 
-2. Add the hash to your `.env`:
+## Provider compatibility notes
 
-   ```env
-   KNOWN_INSTALL_TOKEN_HASHES=abc123hash,def456hash
-   ```
+- **Kimi K2.6:** the adapter uses OpenAI-compatible chat completions. Text requests are supported by this integration; image content should be sent using the provider's documented multimodal content-part schema and verified against the live account before enabling vision workflows.
+- **GLM-5.1 / GLM-5.3:** reasoning/thinking parameter names and accepted values vary by API version and account. The adapter exposes optional reasoning fields, but leave them unset until verified against the current Z.ai API documentation and live credentials.
+- **DeepSeek V4.1 Flash:** the legacy `DEEPSEEK_API_KEY` remains the credential fallback. Confirm the exact upstream model identifier for the account and override `DEEPSEEK_MODEL_ID` if required.
+- **Qwen3.8-27B:** set `QWEN_BASE_URL` to the OpenAI-compatible server's base URL (normally including `/v1`). For Ollama, vLLM or another local server, ensure its chat-completions route and model identifier match the configured values. Anonymous local endpoints require explicit `QWEN_ALLOW_ANONYMOUS=true`.
+- **Gateway routing:** setting `OPENAI_COMPAT_BASE_URL` takes precedence over direct provider endpoints and uses `OPENAI_COMPAT_API_KEY`; the gateway must recognize each configured upstream model ID.
 
-3. Restart the server.
+Provider model IDs and special payload parameters are intentionally configurable rather than guessed. Validate them with real provider credentials before production rollout.
 
-### Token Rotation
+## Deployment (Render)
 
-Users can regenerate their token at any time:
+The existing Render web service uses repository root directory `server`, build command `npm install`, and start command `npm start`. Configure the selected provider keys, `DEFAULT_MODEL`, `KNOWN_INSTALL_TOKEN_HASHES` and `VALKEY_URL` in the Render Environment tab. Do not copy secrets into source control.
 
-**Command Palette → `Mistral Assistant: Rotate Install Token`**
+The service currently tracks `main`; this refactor is prepared on a feature branch and should be reviewed and merged before the production service deploys it. After merge, verify `/health`, authenticated `/v1/models`, an AI request, and WebSocket upgrade/reconnect behavior.
 
-After rotating, register the new token's hash with the server and remove the old one.
+## Tests
 
-### Recommended Production Schema
-
-```mermaid
-erDiagram
-    INSTALLS {
-        uuid id PK
-        string token_hash UK "SHA-256 of install token"
-        timestamp created_at
-        timestamp last_used_at
-        timestamp revoked_at "NULL while active"
-    }
+```bash
+cd server
+npm test
+cd ../extension
+npm test
+npm run build
 ```
 
----
-
-## Real-Time Notifications
-
-The server pushes updates to the extension over WebSockets, using Valkey pub/sub as the bridge between long-running tasks and open connections. Notifications are isolated per installation using hashed install tokens, so one install never sees another's updates.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Ext as VS Code Extension
-    participant WS as WebSocket Gateway
-    participant API as Fastify Server
-    participant VK as Valkey Pub/Sub
-    participant DS as DeepSeek API
-
-    Ext->>WS: Open WebSocket (authenticated)
-    WS->>VK: SUBSCRIBE channel for install hash
-    Ext->>API: Start long-running task
-    API-->>Ext: 202 Accepted
-    API->>DS: Run AI request
-    DS-->>API: Result / progress
-    API->>VK: PUBLISH update to install channel
-    VK-->>WS: Message delivered
-    WS-->>Ext: Push notification
-```
-
-Simplified flow:
-
-```mermaid
-flowchart TD
-    A[Long-running task] --> B[Fastify Server]
-    B --> C[Valkey Pub/Sub]
-    C --> D[WebSocket Connection]
-    D --> E[VS Code Extension]
-```
-
----
-
-## Production Checklist
-
-Before deploying, work through these items:
-
-- [ ] **Database-backed authentication**
-- [ ] **Rate limiting**
-- [ ] **WebSocket proxy support**
-- [ ] **HTTPS everywhere**
-- [ ] **Secrets management** (don't commit `.env`)
-
-### Database-backed Authentication
-
-Replace `KNOWN_INSTALL_TOKEN_HASHES` with a persistent lookup. The database should support:
-
-- token creation
-- token revocation
-- last activity tracking
-- audit history
-
-### Rate Limiting
-
-Add request protection with [`@fastify/rate-limit`](https://github.com/fastify/fastify-rate-limit):
-
-- limit by install token hash
-- prevent abuse of AI endpoints
-- protect expensive operations
-
-### WebSocket Proxy Support
-
-The notification system requires WebSocket upgrade support. Make sure your reverse proxy or load balancer forwards:
-
-```
-Connection: Upgrade
-Upgrade: websocket
-```
-
-Some hosting providers require explicit WebSocket configuration.
-
-### Recommended Production Topology
-
-```mermaid
-flowchart LR
-    U["VS Code Extension"] -->|HTTPS / WSS| LB["Reverse proxy / Load balancer<br/>(WebSocket upgrade enabled)"]
-    LB --> S1["Fastify instance 1"]
-    LB --> S2["Fastify instance 2"]
-    S1 & S2 --> VK[("Valkey")]
-    S1 & S2 --> DB[("Installs DB")]
-    S1 & S2 --> DS["DeepSeek API"]
-```
-
-Because notifications go through Valkey pub/sub, any server instance can publish an update and the instance holding the client's WebSocket will deliver it, so you can scale horizontally.
-
----
-
-## Deployment
-
-The server runs on any platform that supports Node.js 18+.
-
-Required environment variables:
-
-```env
-DEEPSEEK_API_KEY=
-KNOWN_INSTALL_TOKEN_HASHES=
-VALKEY_URL=
-```
-
-After deployment:
-
-1. Update `mistralAssistant.serverUrl` in VS Code.
-2. Register production install tokens.
-3. Verify WebSocket connectivity.
-
----
+Tests cover model resolution, allowlist rejection, DeepSeek-key fallback, missing-key handling, model-specific cache keys and feature service behavior.
 
 ## Troubleshooting
 
-| Symptom | Likely cause | Fix |
-|---------|--------------|-----|
-| `401 Unauthorized` | Token hash not registered | Hash the token and add it to `KNOWN_INSTALL_TOKEN_HASHES`, then restart |
-| `fetch is not defined` | Node.js older than 18 | Upgrade to Node.js 18 or newer |
-| AI requests fail | Missing or invalid DeepSeek key | Check `DEEPSEEK_API_KEY` in `.env` |
-| No real-time notifications | Proxy blocks WebSocket upgrade | Forward `Connection: Upgrade` / `Upgrade: websocket` headers |
-| Server fails on startup | Valkey/Redis not reachable | Check `VALKEY_URL` and that the instance is running |
-| Extension can't reach server | Wrong `serverUrl` | Check `mistralAssistant.serverUrl` in VS Code settings |
-| Auth broke after token rotation | New hash not registered | Register the new hash, remove the old one |
-
----
-
+| Symptom | Likely cause | Action |
+|---|---|---|
+| `401 Unauthorized` | Install-token hash is not registered | Hash the token from SecretStorage and add the hash to `KNOWN_INSTALL_TOKEN_HASHES` |
+| `400 MODEL_NOT_ALLOWED` | Request uses an unsupported model ID | Use one of the five canonical IDs |
+| `503 PROVIDER_NOT_CONFIGURED` | Provider key or endpoint is missing | Configure the selected provider's server-side variables |
+| `502 AI_PROVIDER_ERROR` | Provider returned an upstream error or invalid JSON | Check provider availability and the configured upstream model ID; never log credentials |
+| Model appears disabled | Required key or base URL is missing | Check the Render environment variable names and redeploy |
+| No real-time notifications | WebSocket upgrade blocked or token invalid | Confirm WSS proxy support and Bearer authentication |
+| Cache seems stale | Provider/model/prompt combination matches an earlier response | Check model ID and prompt; cache keys are model-specific |
+| Extension cannot reach API | Incorrect `susie.serverUrl` or server unavailable | Check the setting and `/health` |
 
