@@ -100,7 +100,7 @@ Copy `server/.env.example` to `.env`. Set HF_TOKEN to a fine-grained Hugging Fac
 
 | Variable | Purpose |
 |---|---|
-| `DEFAULT_MODEL` | Server fallback model; defaults to `deepseek-v4.1-flash` |
+| `DEFAULT_MODEL` | Server fallback model |
 | `HF_TOKEN` | Single server-side Hugging Face Inference Providers credential |
 | `HF_BASE_URL` | Hugging Face router base URL |
 | `HF_MODELS_CACHE_TTL_MS` | Model availability cache lifetime |
@@ -108,7 +108,7 @@ Copy `server/.env.example` to `.env`. Set HF_TOKEN to a fine-grained Hugging Fac
 | `HF_ROUTING_POLICY` | Optional fastest or cheapest provider-selection policy |
 | `HF_*_MODEL_ID` and `HF_*_PROVIDER` | Repository ID overrides and optional provider pinning |
 | `LLM_TIMEOUT_MS` | Upstream request timeout |
-| `LLM_MAX_PER_SECOND` | Shared request pacing per provider |
+| `LLM_MAX_PER_SECOND` | Shared request pacing through the Hugging Face router |
 | `KNOWN_INSTALL_TOKEN_HASHES` | Comma-separated SHA-256 hashes of authorized install tokens |
 | `VALKEY_URL` | Redis-compatible cache and pub/sub connection |
 | `RATE_LIMIT_*_PER_MINUTE` | Per-install request budgets enforced by model tier through Valkey (or process-local fallback) |
@@ -202,15 +202,6 @@ Model discovery checks the router's authenticated GET /v1/models endpoint. A Hub
 
 Inference Providers are usage-based. A single token consolidates authentication, but it does not make inference free. Confirm current provider availability and pricing before production use.
 
-## Provider compatibility notes
-
-
-
-| `HF_MODELS_CACHE_TTL_MS` | Model availability cache lifetime |
-| `HF_MODELS_TIMEOUT_MS` | Model discovery timeout |
-| `HF_ROUTING_POLICY` | Optional fastest or cheapest provider-selection policy |
-
-Provider model IDs and special payload parameters are intentionally configurable rather than guessed. Validate them with real provider credentials before production rollout.
 
 ## Deployment (Render)
 
