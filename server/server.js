@@ -34,7 +34,7 @@ export async function buildServer() {
     if (count > limit) return reply.status(429).send({ error: 'RATE_LIMITED', message: 'Per-install model-tier request limit exceeded.' });
   });
   fastify.get('/v1/models', async () => ({ data: await listModels(), defaultModel: process.env.DEFAULT_MODEL || 'deepseek-v4.1-flash' }));
-  fastify.get('/models', async () => ({ data: listModels(), defaultModel: process.env.DEFAULT_MODEL || 'deepseek-v4.1-flash' }));
+  fastify.get('/models', async () => ({ data: await listModels(), defaultModel: process.env.DEFAULT_MODEL || 'deepseek-v4.1-flash' }));
   await fastify.register(codeBreakdownRoute);
   await fastify.register(codeCorrectionRoute);
   await fastify.register(autocompleteRoute);
