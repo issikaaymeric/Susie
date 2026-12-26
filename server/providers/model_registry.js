@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
+
 const HF_BASE_URL = (process.env.HF_BASE_URL || 'https://router.huggingface.co/v1').replace(/\/+$/, '');
 const AVAILABILITY_TTL_MS = Number(process.env.HF_MODELS_CACHE_TTL_MS) || 5 * 60 * 1000;
-let availabilityCache = { expiresAt: 0, ids: new Set(), checked: false };
+let availabilityCache = { expiresAt: 0, ids: new Set(), checked: false, tokenHash: '' };
 
 export const MODEL_CATALOG = Object.freeze({
   'kimi-k2.6': { label: 'Kimi K2.6', modelEnv: 'HF_KIMI_MODEL_ID', providerEnv: 'HF_KIMI_PROVIDER', defaultModel: 'moonshotai/Kimi-K2.6', tier: 'premium', capabilities: ['chat', 'vision'] },
@@ -37,7 +39,8 @@ export function resolveModel(requestedModel = DEFAULT_MODEL) {
 
 export async function getHuggingFaceModels({ forceRefresh = false } = {}) {
   if (!process.env.HF_TOKEN) return { ids: new Set(), checked: false, error: 'HF_TOKEN_MISSING' };
-  if (!forceRefresh && availabilityCache.expiresAt > Date.now()) return { ids: availabilityCache.ids, checked: availabilityCache.checked };
+  const tokenHash = crypto.createHash('sha256').update(process.env.HF_TOKEN).digest('hex');
+  if (!forceRefresh && availabilityCache.tokenHash === tokenHash && availabilityCache.expiresAt > Date.now()) return { ids: availabilityCache.ids, checked: availabilityCache.checked };
   try {
     const response = await fetch(HF_BASE_URL + '/models', {
       headers: { Authorization: 'Bearer ' + process.env.HF_TOKEN },
@@ -46,7 +49,7 @@ export async function getHuggingFaceModels({ forceRefresh = false } = {}) {
     if (!response.ok) throw new Error('HF_MODELS_HTTP_' + response.status);
     const body = await response.json();
     const ids = new Set((Array.isArray(body?.data) ? body.data : []).map((item) => item?.id).filter((id) => typeof id === 'string'));
-    availabilityCache = { ids, checked: true, expiresAt: Date.now() + AVAILABILITY_TTL_MS };
+    availabilityCache = { ids, checked: true, tokenHash, expiresAt: Date.now() + AVAILABILITY_TTL_MS };
     return { ids, checked: true };
   } catch (error) {
     // Fail closed: never advertise a model as available when discovery could not verify it.
