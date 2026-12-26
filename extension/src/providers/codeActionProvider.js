@@ -101,7 +101,7 @@ function registerCodeActionProvider(context, apiClient) {
 
       try {
         const result = await vscode.window.withProgress(
-          { location: vscode.ProgressLocation.Notification, title: 'Requesting correction from Mistral...', cancellable: true },
+          { location: vscode.ProgressLocation.Notification, title: 'Requesting correction from Susie...', cancellable: true },
           async (_progress, progressToken) => {
             progressToken.onCancellationRequested(() => cancellationSource.cancel());
             return apiClient.codeCorrection(redactedCode, document.languageId, signal);
