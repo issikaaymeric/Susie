@@ -26,19 +26,19 @@ flowchart LR
     AUTH --> ROUTER
     EXT <-->|"WSS + Bearer"| WS
   end
-  subgraph Providers["Model providers"]
-    K["Moonshot · Kimi"]
-    Z["Z.ai · GLM"]
-    D["DeepSeek"]
-    Q["Qwen / local endpoint"]
-    GW["Optional OpenAI-compatible gateway"]
+  subgraph Providers["Hugging Face Inference Providers"]
+    HF["Hugging Face router · one HF_TOKEN"]
+
+
+
+
   end
   VK[("Valkey / Redis<br/>model-aware cache + install pub/sub")]
-  ROUTER --> K
-  ROUTER --> Z
-  ROUTER --> D
-  ROUTER --> Q
-  ROUTER -. optional routing .-> GW
+  ROUTER --> HF
+
+
+
+
   ROUTER <--> VK
   WS <--> VK
 ```
@@ -49,14 +49,14 @@ flowchart LR
 |---|---|
 | VS Code extension | Model selection, status bar, commands, code actions, chat, token lifecycle |
 | Fastify API | REST endpoints, install authentication, request validation, provider routing |
-| Model registry | Canonical model IDs, aliases, provider configuration and capability discovery |
-| OpenAI-compatible adapter | Chat completions, timeouts, JSON parsing, optional SSE streaming |
+| Model registry | Canonical IDs, aliases, Hugging Face repository IDs and live availability discovery |
+| Hugging Face adapter | OpenAI-compatible chat completions, timeouts, JSON parsing and optional SSE streaming |
 | Valkey / Redis | Cache keyed by feature, provider, canonical model and SHA-256 prompt hash; per-install pub/sub |
 | Install registry | SHA-256 token-hash allowlist today; database-backed lookup can replace it later |
 
 ## Supported models
 
-| Canonical ID | Provider | Default routing |
+| Canonical ID | Hugging Face repository ID |
 |---|---|---|
 | `kimi-k2.6` | Hugging Face: `moonshotai/Kimi-K2.6` |
 | `glm-5.1` | Hugging Face: `zai-org/GLM-5.1` |
