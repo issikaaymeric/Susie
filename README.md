@@ -7,7 +7,7 @@
 ![Node](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)
 ![Valkey](https://img.shields.io/badge/Cache%20%26%20PubSub-Valkey%2FRedis-DC382D?logo=redis&logoColor=white)
 
-Susie provides code analysis, correction, autocomplete, and chat through a VS Code extension. A server-side model registry routes requests to configured AI providers or an optional OpenAI-compatible gateway. Provider credentials remain on the server. Each extension installation authenticates with a unique Bearer token stored in VS Code SecretStorage.
+Susie provides code analysis, correction, autocomplete, and chat through a VS Code extension. A server-side model registry routes requests through Hugging Face Inference Providers. One fine-grained Hugging Face token authenticates every supported model; the credential remains on the server. Each extension installation authenticates with a unique Bearer token stored in VS Code SecretStorage.
 
 ## Architecture
 
@@ -66,7 +66,7 @@ flowchart LR
 
 The canonical IDs are stable application identifiers. Provider-side model IDs can be overridden with the corresponding `*_MODEL_ID` variables. An optional `OPENAI_COMPAT_BASE_URL` and `OPENAI_COMPAT_API_KEY` route the catalog through a compatible gateway.
 
-The API exposes authenticated `GET /v1/models` (and `GET /models`) with each model's enabled state, provider, tier and capabilities. Requests may include an optional canonical `model`; omitted values use `DEFAULT_MODEL`. The server returns the resolved `model` and `provider` in every AI response.
+The API exposes authenticated GET /v1/models (and GET /models) with each model's enabled state, availability status, provider, tier and capabilities, based on Hugging Face's live model catalog. Requests may include an optional canonical `model`; omitted values use `DEFAULT_MODEL`. The server returns the resolved `model` and `provider` in every AI response.
 
 ## Quick start
 
@@ -94,7 +94,7 @@ Open the repository in VS Code and press F5 to launch the Extension Development 
 
 ## Server configuration
 
-Copy `server/.env.example` to `.env`. Configure only the providers you want enabled. Do not commit `.env` or place provider keys in extension settings.
+Copy `server/.env.example` to `.env`. Set HF_TOKEN to a fine-grained Hugging Face token with Make calls to Inference Providers permission. Do not commit .env or place HF_TOKEN in extension settings.
 
 ### Environment variables
 
@@ -193,6 +193,14 @@ Valkey cache keys include the feature namespace, resolved provider, canonical mo
 
 Long-running task notifications use a Valkey pub/sub channel scoped to the SHA-256 install-token hash. A WebSocket connection is authenticated independently and subscribes only to its own install channel. The server accepts reconnects using the same SecretStorage-backed Bearer token. The current extension source does not yet instantiate a WebSocket client; the authenticated gateway/pub-sub contract is ready for that client integration.
 
+## Hugging Face routing and availability
+
+Susie uses https://router.huggingface.co/v1/chat/completions with the OpenAI-compatible request format. Hugging Face handles provider routing and billing. Optional HF_ROUTING_POLICY values fastest or cheapest select a routing policy; HF_*_PROVIDER variables can pin individual models to a provider.
+
+Model discovery checks the router's authenticated GET /v1/models endpoint. A Hub repository is not assumed to be inference-enabled: Susie only enables exact repository IDs returned by the router and fails closed when discovery is unavailable. Availability is cached for five minutes by default.
+
+Inference Providers are usage-based. A single token consolidates authentication, but it does not make inference free. Confirm current provider availability and pricing before production use.
+
 ## Provider compatibility notes
 
 - **Kimi K2.6:** the adapter accepts OpenAI-compatible multimodal content-part arrays, including `image_url`; official Kimi API supports image and video content. Third-party vLLM/SGLang deployments may support a narrower subset, so verify image/video payload types against the chosen endpoint. Thinking mode is enabled by default by the official API.
@@ -205,9 +213,9 @@ Provider model IDs and special payload parameters are intentionally configurable
 
 ## Deployment (Render)
 
-The existing Render web service uses repository root directory `server`, build command `npm install`, and start command `npm start`. Configure the selected provider keys, `DEFAULT_MODEL`, `KNOWN_INSTALL_TOKEN_HASHES` and `VALKEY_URL` in the Render Environment tab. Do not copy secrets into source control.
+The existing Render web service uses repository root directory `server`, build command `npm install`, and start command `npm start`. Configure HF_TOKEN, DEFAULT_MODEL, KNOWN_INSTALL_TOKEN_HASHES and VALKEY_URL in the Render Environment tab. Do not copy secrets into source control.
 
-The service currently tracks `main`; this refactor is prepared on a feature branch and should be reviewed and merged before the production service deploys it. After merge, verify `/health`, authenticated `/v1/models`, an AI request, and WebSocket upgrade/reconnect behavior.
+The service currently tracks main; this refactor is prepared on a feature branch and should be reviewed and merged before production deployment. After merge, verify /health, authenticated /v1/models, an AI request, and WebSocket upgrade/reconnect behavior.
 
 ## Tests
 
@@ -219,7 +227,7 @@ npm test
 npm run build
 ```
 
-Tests cover model resolution, allowlist rejection, DeepSeek-key fallback, missing-key handling, model-specific cache keys and feature service behavior.
+Tests cover Hugging Face repository mapping, provider routing options, live model discovery, fail-closed availability, missing-token handling, model-specific cache keys and feature service behavior.
 
 ## Troubleshooting
 
