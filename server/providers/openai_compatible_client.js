@@ -9,7 +9,7 @@ function getLimiter(provider) {
 }
 function parseJsonContent(content) {
   if (typeof content !== 'string') return content;
-  const cleaned = content.trim().replace(/^\x60\x60\x60(?:json)?\\s*/i, '').replace(/\\s*\x60\x60\x60$/, '');
+  const cleaned = content.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, '');
   try { return JSON.parse(cleaned); } catch { throw new Error('LLM_INVALID_JSON_RESPONSE'); }
 }
 export class ProviderConfigurationError extends Error {
