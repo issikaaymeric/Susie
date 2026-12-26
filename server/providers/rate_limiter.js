@@ -1,5 +1,5 @@
 // rate_limiter.js
-// Token-bucket limiter shared across all Mistral calls. Ensures we never
+// Token-bucket limiter shared across all provider calls. Ensures we never
 // exceed the provider's rate limit even when multiple documents/services
 // fire requests concurrently — bursts get queued and smoothed out instead
 // of all hitting the API at once and coming back as 429s.

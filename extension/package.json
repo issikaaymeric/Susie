@@ -1,41 +1,35 @@
 {
   "name": "susie",
-  "displayName": "Coding Assistant",
-  "description": "AI-powered code analysis, breakdown, correction, and chat backed by Mistral.",
-  "version": "0.1.0",
-  "engines": {
-    "vscode": "^1.85.0"
-  },
+  "displayName": "Susie",
+  "description": "Multi-model AI coding assistant for VS Code.",
+  "version": "0.2.0",
+  "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages", "Linters", "Machine Learning"],
   "activationEvents": ["onStartupFinished"],
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
-      {
-        "command": "susie.rotateToken",
-        "title": "Coding Assistant: Rotate Install Token"
-      },
-      {
-        "command": "susie.applyCorrection",
-        "title": "Coding Assistant: Apply Correction"
-      }
+      { "command": "susie.rotateToken", "title": "Susie: Rotate Install Token" },
+      { "command": "susie.copyInstallTokenHash", "title": "Susie: Copy Install Token Hash" },
+      { "command": "susie.applyCorrection", "title": "Susie: Apply Correction" },
+      { "command": "susie.selectModel", "title": "Susie: Select AI Model" }
     ],
-    "views": {
-      "explorer": [
-        {
-          "type": "webview",
-          "id": "susie.chatView",
-          "name": "Coding Assistant Chat"
-        }
-      ]
-    },
+    "views": { "explorer": [{ "type": "webview", "id": "susie.chatView", "name": "Susie Chat" }] },
     "configuration": {
-      "title": "Coding Assistant",
+      "title": "Susie",
       "properties": {
-        "susie.serverUrl": {
-          "type": "string",
-          "default": "https://susie-w9xo.onrender.com",
-          "description": "Base URL of the backend proxy server (never point this at the Mistral API directly)."
+        "susie.serverUrl": { "type": "string", "default": "https://susie-w9xo.onrender.com", "description": "Base URL of the Susie backend API." },
+        "susie.defaultModel": { "type": "string", "enum": ["kimi-k2.6", "glm-5.1", "glm-5.3", "deepseek-v4.1-flash", "qwen3.8-27b"], "default": "deepseek-v4.1-flash", "description": "Default AI model used by Susie." },
+        "susie.taskModels": {
+          "type": "object",
+          "default": {},
+          "description": "Optional per-action model overrides.",
+          "properties": {
+            "autocomplete": { "type": "string", "enum": ["kimi-k2.6", "glm-5.1", "glm-5.3", "deepseek-v4.1-flash", "qwen3.8-27b"] },
+            "codeBreakdown": { "type": "string", "enum": ["kimi-k2.6", "glm-5.1", "glm-5.3", "deepseek-v4.1-flash", "qwen3.8-27b"] },
+            "codeCorrection": { "type": "string", "enum": ["kimi-k2.6", "glm-5.1", "glm-5.3", "deepseek-v4.1-flash", "qwen3.8-27b"] },
+            "chat": { "type": "string", "enum": ["kimi-k2.6", "glm-5.1", "glm-5.3", "deepseek-v4.1-flash", "qwen3.8-27b"] }
+          }
         }
       }
     }
@@ -45,13 +39,6 @@
     "watch": "npm run build -- --watch",
     "test": "vitest run"
   },
-  "devDependencies": {
-    "esbuild": "^0.21.0",
-    "vitest": "^1.6.0",
-    "@types/vscode": "^1.85.0"
-  },
-  "repository": {
-  "type": "git",
-  "url": "https://github.com/issikaaymeric/Susie"
-}
+  "devDependencies": { "esbuild": "^0.21.0", "vitest": "^1.6.0", "@types/vscode": "^1.85.0" },
+  "repository": { "type": "git", "url": "https://github.com/issikaaymeric/Susie" }
 }
