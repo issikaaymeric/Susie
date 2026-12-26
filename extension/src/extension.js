@@ -1,35 +1,80 @@
 const vscode = require('vscode');
+const crypto = require('crypto');
 const { registerDiagnosticsProvider } = require('./providers/diagnosticsProvider');
 const { registerCodeActionProvider } = require('./providers/codeActionProvider');
 const { registerChatViewProvider } = require('./providers/chatViewProvider');
 const { ApiClient } = require('./client/apiClient');
+const { getOrCreateInstallToken, TOKEN_KEY } = require('./auth/secretStorage');
+const MODEL_IDS = ['kimi-k2.6', 'glm-5.1', 'glm-5.3', 'deepseek-v4.1-flash', 'qwen3.8-27b'];
 
-/**
- * @param {vscode.ExtensionContext} context
- */
 async function activate(context) {
-    const config = vscode.workspace.getConfiguration('susie');
-    const baseUrl = config.get('serverUrl', 'https://susie-w9xo.onrender.com');
+  const config = vscode.workspace.getConfiguration('susie');
+  const baseUrl = config.get('serverUrl', 'https://susie-w9xo.onrender.com');
+  const installToken = await getOrCreateInstallToken(context);
+  const configuredDefault = config.get('defaultModel', 'deepseek-v4.1-flash');
+  const selectedModel = context.workspaceState.get('selectedModel', configuredDefault);
+  const taskModels = config.get('taskModels', {});
+  const apiClient = new ApiClient({ baseUrl, installToken, defaultModel: selectedModel, taskModels });
 
-    const installToken = config.get('installToken', '');
+  context.subscriptions.push(
+    registerDiagnosticsProvider(context, apiClient),
+    registerCodeActionProvider(context, apiClient),
+    registerChatViewProvider(context, apiClient)
+  );
 
-    const apiClient = new ApiClient({
-        baseUrl,
-        installToken,
-    });
+  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  status.command = 'susie.selectModel';
+  status.tooltip = 'Select Susie AI model';
+  status.text = '$(hubot) Susie: ' + selectedModel;
+  status.show();
+  context.subscriptions.push(status);
 
-    context.subscriptions.push(
-        registerDiagnosticsProvider(context, apiClient),
-        registerCodeActionProvider(context, apiClient),
-        registerChatViewProvider(context, apiClient)
-    );
+  const refreshStatus = async () => {
+    try {
+      const response = await apiClient.getModels();
+      const selected = (response.data || []).find((m) => m.id === apiClient.defaultModel);
+      status.text = '$(hubot) Susie: ' + (selected?.label || apiClient.defaultModel);
+      status.tooltip = selected?.enabled ? 'Active model: ' + selected.label : 'Selected model is not enabled on the server';
+    } catch {
+      status.text = '$(hubot) Susie: Offline';
+      status.tooltip = 'Could not retrieve enabled models from Susie server';
+    }
+  };
+  await refreshStatus();
 
-    console.log('[Susie] Extension activated.');
+  context.subscriptions.push(vscode.commands.registerCommand('susie.selectModel', async () => {
+    try {
+      const response = await apiClient.getModels();
+      const models = (response.data || []).filter((model) => MODEL_IDS.includes(model.id));
+      const items = models.map((model) => ({
+        label: model.label,
+        description: model.provider + ' · ' + model.tier,
+        detail: model.enabled ? 'Available' : 'Not configured on server',
+        id: model.id,
+        picked: model.id === apiClient.defaultModel,
+      }));
+      const enabled = items.filter((item) => models.find((m) => m.id === item.id)?.enabled);
+      if (!enabled.length) { vscode.window.showWarningMessage('No AI models are configured on the Susie server yet.'); return; }
+      const choice = await vscode.window.showQuickPick(enabled, { placeHolder: 'Choose the model for this workspace' });
+      if (!choice) return;
+      apiClient.setDefaultModel(choice.id);
+      await context.workspaceState.update('selectedModel', choice.id);
+      status.text = '$(hubot) Susie: ' + choice.label;
+      status.tooltip = 'Active model: ' + choice.label;
+      vscode.window.showInformationMessage('Susie model set to ' + choice.label);
+    } catch (err) {
+      vscode.window.showErrorMessage('Unable to load models: ' + err.message);
+    }
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand('susie.rotateToken', async () => {
+    const token = crypto.randomBytes(32).toString('hex');
+    await context.secrets.store(TOKEN_KEY, token);
+    apiClient.setInstallToken(token);
+    vscode.window.showInformationMessage('Install token rotated. Register its SHA-256 hash on the Susie server before making further requests.');
+  }));
+
+  console.log('[Susie] Extension activated.');
 }
-
 function deactivate() {}
-
-module.exports = {
-    activate,
-    deactivate,
-};
+module.exports = { activate, deactivate };
