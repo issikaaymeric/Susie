@@ -90,7 +90,7 @@ var require_diagnosticsProvider = __commonJS({
         const signal = cancellationTokenToAbortSignal(activeCancellation.token);
         const { redactedCode, hasSecrets } = scanAndRedact(document.getText());
         if (hasSecrets) {
-          vscode2.window.setStatusBarMessage("Mistral Assistant: secrets redacted before analysis", 3e3);
+          vscode2.window.setStatusBarMessage("Susie Assistant: secrets redacted before analysis", 3e3);
         }
         try {
           const result = await apiClient.codeBreakdown(redactedCode, document.languageId, signal);
@@ -100,7 +100,7 @@ var require_diagnosticsProvider = __commonJS({
           applyDiagnostics(document, result);
         } catch (err) {
           if (err.name !== "AbortError") {
-            console.error("[mistral-assistant] diagnostics failed:", err.message);
+            console.error("[susie] diagnostics failed:", err.message);
           }
         }
       }
@@ -220,7 +220,7 @@ var require_codeActionProvider = __commonJS({
           }
           try {
             const result = await vscode2.window.withProgress(
-              { location: vscode2.ProgressLocation.Notification, title: "Requesting correction from Mistral...", cancellable: true },
+              { location: vscode2.ProgressLocation.Notification, title: "Requesting correction from Susie...", cancellable: true },
               async (_progress, progressToken) => {
                 progressToken.onCancellationRequested(() => cancellationSource.cancel());
                 return apiClient.codeCorrection(redactedCode, document.languageId, signal);
@@ -550,7 +550,7 @@ async function activate(context) {
       vscode.window.showInformationMessage("Install token rotated.");
     })
   );
-  console.log("[mistral-assistant] activated");
+  console.log("[susie] activated");
 }
 function deactivate() {
 }
