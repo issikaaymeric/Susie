@@ -51,7 +51,7 @@ function registerDiagnosticsProvider(context, apiClient) {
 
     const { redactedCode, hasSecrets } = scanAndRedact(document.getText());
     if (hasSecrets) {
-      vscode.window.setStatusBarMessage('Mistral Assistant: secrets redacted before analysis', 3000);
+      vscode.window.setStatusBarMessage('Susie Assistant: secrets redacted before analysis', 3000);
     }
 
     try {
@@ -62,7 +62,7 @@ function registerDiagnosticsProvider(context, apiClient) {
       applyDiagnostics(document, result);
     } catch (err) {
       if (err.name !== 'AbortError') {
-        console.error('[mistral-assistant] diagnostics failed:', err.message);
+        console.error('[susie] diagnostics failed:', err.message);
       }
     }
   }
