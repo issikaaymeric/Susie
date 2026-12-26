@@ -10,6 +10,7 @@
   "contributes": {
     "commands": [
       { "command": "susie.rotateToken", "title": "Susie: Rotate Install Token" },
+      { "command": "susie.copyInstallTokenHash", "title": "Susie: Copy Install Token Hash" },
       { "command": "susie.applyCorrection", "title": "Susie: Apply Correction" },
       { "command": "susie.selectModel", "title": "Susie: Select AI Model" }
     ],
