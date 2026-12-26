@@ -1,53 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-vi.mock('../cache/valkey_client.js', () => ({
-  get: vi.fn(),
-  set: vi.fn(),
-}));
-vi.mock('../providers/deepseek_provider.js', () => ({
-  complete: vi.fn(),
-}));
-
+vi.mock('../cache/valkey_client.js', () => ({ get: vi.fn(), set: vi.fn() }));
+vi.mock('../providers/openai_compatible_client.js', () => ({ completeWithMetadata: vi.fn() }));
 import * as cache from '../cache/valkey_client.js';
-import * as deepseekProvider from '../providers/deepseek_provider.js';
+import { completeWithMetadata } from '../providers/openai_compatible_client.js';
 import { codeBreakdownService } from '../services/code_breakdown_service.js';
-
 describe('codeBreakdownService', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('returns cached result without calling the provider', async () => {
-    const cached = { summary: 'cached summary', issues: [] };
-    cache.get.mockResolvedValue(cached);
-
-    const result = await codeBreakdownService({ code: 'const x = 1;', language: 'javascript' });
-
-    expect(result).toEqual(cached);
-    expect(deepseekProvider.complete).not.toHaveBeenCalled();
-  });
-
-  it('calls the provider, validates, and caches on a cache miss', async () => {
-    cache.get.mockResolvedValue(null);
-    deepseekProvider.complete.mockResolvedValue({
-      summary: 'Found one issue',
-      issues: [{ line: 0, message: 'Unused variable', severity: 'warning' }],
-    });
-
-    const result = await codeBreakdownService({ code: 'let x = 1;', language: 'javascript' });
-
-    expect(result.issues).toHaveLength(1);
-    expect(cache.set).toHaveBeenCalledWith(
-      'code-breakdown',
-      'javascript:let x = 1;',
-      expect.objectContaining({ summary: 'Found one issue' })
-    );
-  });
-
-  it('throws when the provider response fails schema validation', async () => {
-    cache.get.mockResolvedValue(null);
-    deepseekProvider.complete.mockResolvedValue({ summary: 'missing issues field' });
-
-    await expect(codeBreakdownService({ code: 'x', language: 'javascript' })).rejects.toThrow();
-  });
+ beforeEach(() => vi.clearAllMocks());
+ it('returns cached result without calling the provider', async () => {
+  const cached = { summary: 'cached summary', issues: [] }; cache.get.mockResolvedValue(cached);
+  const result = await codeBreakdownService({ code: 'const x = 1;', language: 'javascript' });
+  expect(result).toEqual(cached); expect(completeWithMetadata).not.toHaveBeenCalled();
+ });
+ it('validates and caches the selected model response', async () => {
+  cache.get.mockResolvedValue(null);
+  completeWithMetadata.mockResolvedValue({ result: { summary: 'Found one issue', issues: [{ line: 0, message: 'Unused variable', severity: 'warning' }] }, model: 'deepseek-v4.1-flash', provider: 'deepseek' });
+  const result = await codeBreakdownService({ code: 'let x = 1;', language: 'javascript' });
+  expect(result.issues).toHaveLength(1); expect(result.model).toBe('deepseek-v4.1-flash');
+  expect(cache.set).toHaveBeenCalledWith('code-breakdown', 'javascript:let x = 1;', expect.objectContaining({ summary: 'Found one issue' }), undefined, 'deepseek', 'deepseek-v4.1-flash');
+ });
+ it('throws when the provider response fails schema validation', async () => {
+  cache.get.mockResolvedValue(null); completeWithMetadata.mockResolvedValue({ result: { summary: 'missing issues field' }, model: 'deepseek-v4.1-flash', provider: 'deepseek' });
+  await expect(codeBreakdownService({ code: 'x', language: 'javascript' })).rejects.toThrow();
+ });
 });
