@@ -1,13 +1,14 @@
 import crypto from 'node:crypto';
 
 const HF_BASE_URL = (process.env.HF_BASE_URL || 'https://router.huggingface.co/v1').replace(/\/+$/, '');
+const ZAI_BASE_URL = (process.env.ZAI_BASE_URL || 'https://api.z.ai/api/paas/v4').replace(/\/+$/, '');
 const AVAILABILITY_TTL_MS = Number(process.env.HF_MODELS_CACHE_TTL_MS) || 5 * 60 * 1000;
 let availabilityCache = { expiresAt: 0, ids: new Set(), checked: false, tokenHash: '' };
 
 export const MODEL_CATALOG = Object.freeze({
   'kimi-k2.6': { label: 'Kimi K2.6', modelEnv: 'HF_KIMI_MODEL_ID', providerEnv: 'HF_KIMI_PROVIDER', defaultModel: 'moonshotai/Kimi-K2.6', tier: 'premium', capabilities: ['chat', 'vision'] },
-  'glm-5.1': { label: 'GLM-5.1', modelEnv: 'HF_GLM_51_MODEL_ID', providerEnv: 'HF_GLM_51_PROVIDER', defaultModel: 'zai-org/GLM-5.1', tier: 'reasoning', capabilities: ['chat', 'reasoning'] },
-  'glm-5.3': { label: 'GLM-5.3', modelEnv: 'HF_GLM_53_MODEL_ID', providerEnv: 'HF_GLM_53_PROVIDER', defaultModel: 'zai-org/GLM-5.3', tier: 'reasoning', capabilities: ['chat', 'reasoning'] },
+  'glm-5.1': { label: 'GLM-5.1', modelEnv: 'HF_GLM_51_MODEL_ID', providerEnv: 'HF_GLM_51_PROVIDER', zaiModelEnv: 'ZAI_GLM_51_MODEL_ID', defaultModel: 'zai-org/GLM-5.1', defaultZaiModel: 'glm-5.1', tier: 'reasoning', capabilities: ['chat', 'reasoning'] },
+  'glm-5.3': { label: 'GLM-5.3', modelEnv: 'HF_GLM_53_MODEL_ID', providerEnv: 'HF_GLM_53_PROVIDER', zaiModelEnv: 'ZAI_GLM_53_MODEL_ID', defaultModel: 'zai-org/GLM-5.3', defaultZaiModel: 'glm-5.3', tier: 'reasoning', capabilities: ['chat', 'reasoning'] },
   'deepseek-v4.1-flash': { label: 'DeepSeek V4.1 Flash', modelEnv: 'HF_DEEPSEEK_MODEL_ID', providerEnv: 'HF_DEEPSEEK_PROVIDER', defaultModel: 'deepseek-ai/DeepSeek-V4.1-Flash', tier: 'fast', capabilities: ['chat', 'reasoning'] },
   'qwen3.8-27b': { label: 'Qwen3.8-27B', modelEnv: 'HF_QWEN_MODEL_ID', providerEnv: 'HF_QWEN_PROVIDER', defaultModel: 'Qwen/Qwen3.8-27B', tier: 'standard', capabilities: ['chat', 'vision'] },
 });
@@ -24,14 +25,21 @@ export function resolveModel(requestedModel = DEFAULT_MODEL) {
     error.statusCode = 400;
     throw error;
   }
-  const apiKey = process.env.HF_TOKEN;
-  const rawModel = process.env[definition.modelEnv] || definition.defaultModel;
-  const provider = process.env[definition.providerEnv]?.trim();
+  const zaiApiKey = definition.zaiModelEnv ? process.env.GLM_API_KEY : undefined;
+  const apiKey = zaiApiKey || process.env.HF_TOKEN;
+  const provider = zaiApiKey ? 'zai' : 'huggingface';
+  const rawModel = zaiApiKey
+    ? (process.env[definition.zaiModelEnv] || definition.defaultZaiModel)
+    : (process.env[definition.modelEnv] || definition.defaultModel);
+  const baseUrl = zaiApiKey ? ZAI_BASE_URL : HF_BASE_URL;
   const policy = (process.env.HF_ROUTING_POLICY || '').trim().toLowerCase();
-  const suffix = provider ? ':' + provider : (policy === 'fastest' || policy === 'cheapest' ? ':' + policy : '');
+  const hfProvider = process.env[definition.providerEnv]?.trim();
+  const suffix = provider === 'huggingface'
+    ? (hfProvider ? ':' + hfProvider : (policy === 'fastest' || policy === 'cheapest' ? ':' + policy : ''))
+    : '';
   return {
-    id, provider: 'huggingface', label: definition.label, tier: definition.tier,
-    capabilities: definition.capabilities, baseUrl: HF_BASE_URL, apiKey,
+    id, provider, label: definition.label, tier: definition.tier,
+    capabilities: definition.capabilities, baseUrl, apiKey,
     upstreamModel: rawModel + suffix, repositoryId: rawModel,
     configured: Boolean(apiKey),
   };
@@ -60,11 +68,16 @@ export async function getHuggingFaceModels({ forceRefresh = false } = {}) {
 export async function assertModelAvailable(model) {
   const resolved = resolveModel(model);
   if (!resolved.configured) {
-    const error = new Error('HF_TOKEN is not configured');
+    const error = new Error(
+      resolved.id.startsWith('glm-')
+        ? 'Neither GLM_API_KEY nor HF_TOKEN is configured for this GLM model'
+        : 'HF_TOKEN is not configured',
+    );
     error.code = 'PROVIDER_NOT_CONFIGURED';
     error.statusCode = 503;
     throw error;
   }
+  if (resolved.provider === 'zai') return resolved;
   const availability = await getHuggingFaceModels();
   if (!availability.checked || !availability.ids.has(resolved.repositoryId)) {
     const error = new Error('Model is not currently served by Hugging Face Inference Providers: ' + resolved.repositoryId);
@@ -79,11 +92,11 @@ export async function listModels() {
   const availability = await getHuggingFaceModels();
   return Object.keys(MODEL_CATALOG).map((id) => {
     const model = resolveModel(id);
-    const available = availability.checked && availability.ids.has(model.repositoryId);
+    const available = model.provider === 'zai' || (availability.checked && availability.ids.has(model.repositoryId));
     return {
       id, label: model.label, provider: model.provider, tier: model.tier,
       capabilities: model.capabilities, enabled: Boolean(model.configured && available),
-      availability: !model.configured ? 'token_required' : (!availability.checked ? 'unverified' : (available ? 'available' : 'not_served')),
+      availability: !model.configured ? 'token_required' : (model.provider === 'zai' ? 'available' : (!availability.checked ? 'unverified' : (available ? 'available' : 'not_served'))),
       upstreamModel: model.repositoryId,
     };
   });

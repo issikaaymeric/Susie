@@ -24,6 +24,33 @@ describe('Hugging Face model registry', () => {
     expect(model.baseUrl).toBe('https://router.huggingface.co/v1');
     expect(model.configured).toBe(true);
   });
+  it('routes GLM directly to Z.AI when GLM_API_KEY is configured', () => {
+    vi.stubEnv('GLM_API_KEY', 'zai-test-key');
+    vi.stubEnv('HF_TOKEN', '');
+    const model = resolveModel('glm-5.3');
+    expect(model.provider).toBe('zai');
+    expect(model.apiKey).toBe('zai-test-key');
+    expect(model.baseUrl).toBe('https://api.z.ai/api/paas/v4');
+    expect(model.upstreamModel).toBe('glm-5.3');
+    expect(model.configured).toBe(true);
+  });
+  it('keeps Hugging Face routing for GLM when no Z.AI key is configured', () => {
+    vi.stubEnv('GLM_API_KEY', '');
+    vi.stubEnv('HF_TOKEN', 'hf-test-token');
+    const model = resolveModel('glm-5.3');
+    expect(model.provider).toBe('huggingface');
+    expect(model.apiKey).toBe('hf-test-token');
+    expect(model.upstreamModel).toBe('zai-org/GLM-5.3');
+  });
+  it('advertises configured Z.AI models without exposing the key', async () => {
+    const apiKey = 'zai-test-secret';
+    vi.stubEnv('GLM_API_KEY', apiKey);
+    vi.stubEnv('HF_TOKEN', '');
+    const models = await listModels();
+    const glm = models.find((model) => model.id === 'glm-5.3');
+    expect(glm).toMatchObject({ enabled: true, availability: 'available', provider: 'zai' });
+    expect(JSON.stringify(models)).not.toContain(apiKey);
+  });
   it('supports optional provider pinning and routing policy', () => {
     vi.stubEnv('HF_TOKEN', 'hf-test-token');
     vi.stubEnv('HF_DEEPSEEK_PROVIDER', 'together');

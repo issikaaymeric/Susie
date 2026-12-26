@@ -135,3 +135,35 @@ describe('Hugging Face inference adapter', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('Z.AI inference adapter', () => {
+  it('sends GLM requests directly to Z.AI without Hugging Face discovery', async () => {
+    const apiKey = 'zai-test-secret';
+    vi.stubEnv('GLM_API_KEY', apiKey);
+    vi.stubEnv('HF_TOKEN', '');
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: '{"reply":"SUSIE_ZAI_MOCK_OK"}' } }],
+      }),
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const result = await completeWithMetadata(
+      { system: 'You are helpful.', user: 'Say hello.' },
+      { model: 'glm-5.3' },
+    );
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [url, options] = mockFetch.mock.calls[0];
+    expect(url).toBe('https://api.z.ai/api/paas/v4/chat/completions');
+    expect(options.headers.Authorization).toBe('Bearer ' + apiKey);
+    expect(JSON.parse(options.body).model).toBe('glm-5.3');
+    expect(result).toEqual({
+      result: { reply: 'SUSIE_ZAI_MOCK_OK' },
+      model: 'glm-5.3',
+      provider: 'zai',
+    });
+    expect(JSON.stringify(result)).not.toContain(apiKey);
+  });
+});

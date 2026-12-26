@@ -26,19 +26,13 @@ flowchart LR
     AUTH --> ROUTER
     EXT <-->|"WSS + Bearer"| WS
   end
-  subgraph Providers["Hugging Face Inference Providers"]
+  subgraph Providers["Model providers"]
     HF["Hugging Face router · one HF_TOKEN"]
-
-
-
-
+    ZAI["Z.AI API · GLM_API_KEY"]
   end
   VK[("Valkey / Redis<br/>model-aware cache + install pub/sub")]
   ROUTER --> HF
-
-
-
-
+  ROUTER --> ZAI
   ROUTER <--> VK
   WS <--> VK
 ```
@@ -49,24 +43,24 @@ flowchart LR
 |---|---|
 | VS Code extension | Model selection, status bar, commands, code actions, chat, token lifecycle |
 | Fastify API | REST endpoints, install authentication, request validation, provider routing |
-| Model registry | Canonical IDs, aliases, Hugging Face repository IDs and live availability discovery |
-| Hugging Face adapter | OpenAI-compatible chat completions, timeouts, JSON parsing and optional SSE streaming |
+| Model registry | Canonical IDs, aliases, provider selection and Hugging Face availability discovery |
+| Provider adapter | OpenAI-compatible chat completions, timeouts and JSON parsing |
 | Valkey / Redis | Cache keyed by feature, provider, canonical model and SHA-256 prompt hash; per-install pub/sub |
 | Install registry | SHA-256 token-hash allowlist today; database-backed lookup can replace it later |
 
 ## Supported models
 
-| Canonical ID | Hugging Face repository ID |
+| Canonical ID | Hugging Face repository ID | Z.AI model ID |
 |---|---|---|
-| `kimi-k2.6` | Hugging Face: `moonshotai/Kimi-K2.6` |
-| `glm-5.1` | Hugging Face: `zai-org/GLM-5.1` |
-| `glm-5.3` | Hugging Face: `zai-org/GLM-5.3` |
-| `deepseek-v4.1-flash` | Hugging Face: `deepseek-ai/DeepSeek-V4.1-Flash` |
-| `qwen3.8-27b` | Hugging Face: `Qwen/Qwen3.8-27B` |
+| `kimi-k2.6` | `moonshotai/Kimi-K2.6` | — |
+| `glm-5.1` | `zai-org/GLM-5.1` | `glm-5.1` |
+| `glm-5.3` | `zai-org/GLM-5.3` | `glm-5.3` |
+| `deepseek-v4.1-flash` | `deepseek-ai/DeepSeek-V4.1-Flash` | — |
+| `qwen3.8-27b` | `Qwen/Qwen3.8-27B` | — |
 
-Hugging Face repository IDs can be overridden with HF_*_MODEL_ID variables. Susie checks the authenticated Hugging Face /v1/models catalog and enables only exact repository IDs currently served by an Inference Provider.
+Hugging Face repository IDs can be overridden with HF_*_MODEL_ID variables. Susie checks the authenticated Hugging Face /v1/models catalog and enables only exact repository IDs currently served by an Inference Provider. When GLM_API_KEY is configured, GLM models route directly to Z.AI instead, and the Hugging Face GLM settings are not used for those requests.
 
-The API exposes authenticated GET /v1/models (and GET /models) with each model's enabled state, availability status, provider, tier and capabilities, based on Hugging Face's live model catalog. Requests may include an optional canonical `model`; omitted values use `DEFAULT_MODEL`. The server returns the resolved `model` and `provider` in every AI response.
+The API exposes authenticated GET /v1/models (and GET /models) with each model's enabled state, availability status, provider, tier and capabilities. Requests may include an optional canonical `model`; omitted values use `DEFAULT_MODEL`. The server returns the resolved `model` and `provider` in every AI response.
 
 ## Quick start
 
@@ -94,7 +88,7 @@ Open the repository in VS Code and press F5 to launch the Extension Development 
 
 ## Server configuration
 
-Copy `server/.env.example` to `.env`. Set HF_TOKEN to a fine-grained Hugging Face token with Make calls to Inference Providers permission. Do not commit .env or place HF_TOKEN in extension settings.
+Copy `server/.env.example` to `.env`. Set HF_TOKEN to a fine-grained Hugging Face token with Make calls to Inference Providers permission for Hugging Face models. To route GLM directly through Z.AI, also set GLM_API_KEY; it takes precedence over Hugging Face for GLM requests. Keep provider keys server-side: never commit them or put them in extension settings.
 
 ### Environment variables
 
@@ -107,8 +101,11 @@ Copy `server/.env.example` to `.env`. Set HF_TOKEN to a fine-grained Hugging Fac
 | `HF_MODELS_TIMEOUT_MS` | Model discovery timeout |
 | `HF_ROUTING_POLICY` | Optional fastest or cheapest provider-selection policy |
 | `HF_*_MODEL_ID` and `HF_*_PROVIDER` | Repository ID overrides and optional provider pinning |
+| `GLM_API_KEY` | Server-side Z.AI key; when set, routes GLM models directly to Z.AI |
+| `ZAI_BASE_URL` | Z.AI API base URL; use the Coding Plan URL when applicable |
+| `ZAI_GLM_51_MODEL_ID` and `ZAI_GLM_53_MODEL_ID` | Optional Z.AI model-code overrides |
 | `LLM_TIMEOUT_MS` | Upstream request timeout |
-| `LLM_MAX_PER_SECOND` | Shared request pacing through the Hugging Face router |
+| `LLM_MAX_PER_SECOND` | Per-provider request pacing |
 | `KNOWN_INSTALL_TOKEN_HASHES` | Comma-separated SHA-256 hashes of authorized install tokens |
 | `VALKEY_URL` | Redis-compatible cache and pub/sub connection |
 | `RATE_LIMIT_*_PER_MINUTE` | Per-install request budgets enforced by model tier through Valkey (or process-local fallback) |
@@ -142,6 +139,10 @@ HF_GLM_53_MODEL_ID=zai-org/GLM-5.3
 HF_DEEPSEEK_MODEL_ID=deepseek-ai/DeepSeek-V4.1-Flash
 HF_QWEN_MODEL_ID=Qwen/Qwen3.8-27B
 
+GLM_API_KEY=
+ZAI_BASE_URL=https://api.z.ai/api/paas/v4
+ZAI_GLM_51_MODEL_ID=glm-5.1
+ZAI_GLM_53_MODEL_ID=glm-5.3
 
 
 
@@ -194,20 +195,22 @@ Valkey cache keys include the feature namespace, resolved provider, canonical mo
 
 Long-running task notifications use a Valkey pub/sub channel scoped to the SHA-256 install-token hash. A WebSocket connection is authenticated independently and subscribes only to its own install channel. The server accepts reconnects using the same SecretStorage-backed Bearer token. The current extension source does not yet instantiate a WebSocket client; the authenticated gateway/pub-sub contract is ready for that client integration.
 
-## Hugging Face routing and availability
+## Provider routing
 
-Susie uses https://router.huggingface.co/v1/chat/completions with the OpenAI-compatible request format. Hugging Face handles provider routing and billing. Optional HF_ROUTING_POLICY values fastest or cheapest select a routing policy; HF_*_PROVIDER variables can pin individual models to a provider.
+Non-GLM models use https://router.huggingface.co/v1/chat/completions with the OpenAI-compatible request format. Hugging Face handles provider routing and billing. Optional HF_ROUTING_POLICY values fastest or cheapest select a routing policy; HF_*_PROVIDER variables can pin individual models to a provider.
 
-Model discovery checks the router's authenticated GET /v1/models endpoint. A Hub repository is not assumed to be inference-enabled: Susie only enables exact repository IDs returned by the router and fails closed when discovery is unavailable. Availability is cached for five minutes by default.
+When GLM_API_KEY is set, GLM requests use Z.AI's OpenAI-compatible chat-completion API with the canonical Z.AI model codes. The default ZAI_BASE_URL is https://api.z.ai/api/paas/v4. For a GLM Coding Plan key, set it to https://api.z.ai/api/coding/paas/v4. The API key remains on the server.
 
-Inference Providers are usage-based. A single token consolidates authentication, but it does not make inference free. Confirm current provider availability and pricing before production use.
+Hugging Face model discovery checks its authenticated GET /v1/models endpoint. A Hub repository is not assumed to be inference-enabled: Susie only enables exact repository IDs returned by the router and fails closed when discovery is unavailable. Availability is cached for five minutes by default.
+
+Z.AI and Hugging Face usage may be billable; confirm account access and current pricing before production use.
 
 
 ## Deployment (Render)
 
-The existing Render web service uses repository root directory `server`, build command `npm install`, and start command `npm start`. Configure HF_TOKEN, DEFAULT_MODEL, KNOWN_INSTALL_TOKEN_HASHES and VALKEY_URL in the Render Environment tab. Do not copy secrets into source control.
+The existing Render web service uses repository root directory `server`, build command `npm install`, and start command `npm start`. Configure GLM_API_KEY for direct GLM requests or HF_TOKEN for Hugging Face models, along with DEFAULT_MODEL and KNOWN_INSTALL_TOKEN_HASHES in the Render Environment tab. Set ZAI_BASE_URL only when using a non-default Z.AI endpoint. Do not copy secrets into source control.
 
-The service currently tracks main; this refactor is prepared on a feature branch and should be reviewed and merged before production deployment. After merge, verify /health, authenticated /v1/models, an AI request, and WebSocket upgrade/reconnect behavior.
+After deploying changes, verify /health, authenticated /v1/models, an AI request, and WebSocket upgrade/reconnect behavior.
 
 ## Tests
 
@@ -219,7 +222,7 @@ npm test
 npm run build
 ```
 
-Tests cover Hugging Face repository mapping, provider routing options, live model discovery, fail-closed availability, missing-token handling, model-specific cache keys and feature service behavior.
+Tests cover provider-specific model mapping, Hugging Face repository discovery, Z.AI direct routing, fail-closed availability, missing-token handling, model-specific cache keys and feature service behavior.
 
 ## Troubleshooting
 
