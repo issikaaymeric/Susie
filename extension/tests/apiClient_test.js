@@ -30,6 +30,20 @@ describe('ApiClient', () => {
     await expect(client.chat([{ role: 'user', content: 'hi' }])).rejects.toThrow('Backend error 502');
   });
 
+  it('explains provider failures returned by the backend', async () => {
+    global.fetch.mockResolvedValue({
+      ok: false,
+      status: 502,
+      text: async () => JSON.stringify({ error: 'AI_PROVIDER_ERROR' }),
+    });
+
+    const client = new ApiClient({ baseUrl: 'https://api.example.com', installToken: 't' });
+
+    await expect(client.chat([{ role: 'user', content: 'hi' }])).rejects.toThrow(
+      'The AI service could not complete this request (HTTP 502). Check the Render logs for the "chatbot failed" entry, then retry.',
+    );
+  });
+
   it('aborts the request when an external signal fires', async () => {
     const externalController = new AbortController();
     global.fetch.mockImplementation((_url, options) => {

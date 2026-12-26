@@ -12,7 +12,16 @@ class ApiClient {
   modelFor(action) { return this.taskModels[action] || this.defaultModel; }
   parseErrorBody(status, rawBody) {
     let parsed; try { parsed = JSON.parse(rawBody); } catch { parsed = null; }
-    const err = new Error(parsed?.message || (parsed?.error === 'PROVIDER_NOT_CONFIGURED' ? 'The selected AI model is not configured on the server.' : parsed?.error === 'MODEL_NOT_ALLOWED' ? 'The selected AI model is not allowed.' : 'Backend error ' + status));
+    const message = parsed?.message || (
+      parsed?.error === 'AI_PROVIDER_ERROR'
+        ? 'The AI service could not complete this request (HTTP ' + status + '). Check the Render logs for the "chatbot failed" entry, then retry.'
+        : parsed?.error === 'PROVIDER_NOT_CONFIGURED'
+          ? 'The selected AI model is not configured on the server.'
+          : parsed?.error === 'MODEL_NOT_ALLOWED'
+            ? 'The selected AI model is not allowed.'
+            : 'Backend error ' + status
+    );
+    const err = new Error(message);
     err.code = parsed?.code || parsed?.error; err.status = status; return err;
   }
   async getModels() {
