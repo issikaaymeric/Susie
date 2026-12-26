@@ -22,6 +22,7 @@ export async function completeWithMetadata(prompt, options = {}) {
   const payload = {
     model: resolved.upstreamModel,
     messages: [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }],
+    ...resolved.requestOptions,
     max_tokens: options.maxTokens || 1024,
     ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
     ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
@@ -51,7 +52,7 @@ export async function* streamChat(messages, options = {}) {
   const response = await fetch(resolved.baseUrl + '/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(resolved.apiKey ? { Authorization: 'Bearer ' + resolved.apiKey } : {}) },
-    body: JSON.stringify({ model: resolved.upstreamModel, messages, stream: true }),
+    body: JSON.stringify({ model: resolved.upstreamModel, messages, ...resolved.requestOptions, stream: true }),
     signal: AbortSignal.timeout(options.timeoutMs || DEFAULT_TIMEOUT_MS),
   });
   if (!response.ok || !response.body) throw new Error('LLM_STREAM_HTTP_' + response.status);
