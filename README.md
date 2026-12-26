@@ -58,13 +58,13 @@ flowchart LR
 
 | Canonical ID | Provider | Default routing |
 |---|---|---|
-| `kimi-k2.6` | Moonshot AI | `https://api.moonshot.ai/v1` |
-| `glm-5.1` | Zhipu / Z.ai | `https://api.z.ai/api/paas/v4` |
-| `glm-5.3` | Zhipu / Z.ai | `https://api.z.ai/api/paas/v4` |
-| `deepseek-v4.1-flash` | DeepSeek | `https://api.deepseek.com/v1` |
-| `qwen3.8-27b` | Qwen / self-hosted | Set `QWEN_BASE_URL` |
+| `kimi-k2.6` | Hugging Face: `moonshotai/Kimi-K2.6` |
+| `glm-5.1` | Hugging Face: `zai-org/GLM-5.1` |
+| `glm-5.3` | Hugging Face: `zai-org/GLM-5.3` |
+| `deepseek-v4.1-flash` | Hugging Face: `deepseek-ai/DeepSeek-V4.1-Flash` |
+| `qwen3.8-27b` | Hugging Face: `Qwen/Qwen3.8-27B` |
 
-The canonical IDs are stable application identifiers. Provider-side model IDs can be overridden with the corresponding `*_MODEL_ID` variables. An optional `OPENAI_COMPAT_BASE_URL` and `OPENAI_COMPAT_API_KEY` route the catalog through a compatible gateway.
+Hugging Face repository IDs can be overridden with HF_*_MODEL_ID variables. Susie checks the authenticated Hugging Face /v1/models catalog and enables only exact repository IDs currently served by an Inference Provider.
 
 The API exposes authenticated GET /v1/models (and GET /models) with each model's enabled state, availability status, provider, tier and capabilities, based on Hugging Face's live model catalog. Requests may include an optional canonical `model`; omitted values use `DEFAULT_MODEL`. The server returns the resolved `model` and `provider` in every AI response.
 
@@ -101,12 +101,12 @@ Copy `server/.env.example` to `.env`. Set HF_TOKEN to a fine-grained Hugging Fac
 | Variable | Purpose |
 |---|---|
 | `DEFAULT_MODEL` | Server fallback model; defaults to `deepseek-v4.1-flash` |
-| `MOONSHOT_API_KEY` / `MOONSHOT_BASE_URL` | Enables Kimi and optionally overrides its API base URL |
-| `ZHIPU_API_KEY` / `ZHIPU_BASE_URL` | Enables GLM models and optionally overrides the API base URL (including Coding Plan endpoints) |
-| `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` | Enables DeepSeek; key remains supported during migration and base URL is overridable |
-| `QWEN_BASE_URL` / `QWEN_API_KEY` | Qwen local or hosted OpenAI-compatible endpoint |
-| `OPENAI_COMPAT_BASE_URL` / `OPENAI_COMPAT_API_KEY` | Optional gateway override for all catalog models |
-| `*_MODEL_ID` | Optional upstream model identifier overrides |
+| `HF_TOKEN` | Single server-side Hugging Face Inference Providers credential |
+| `HF_BASE_URL` | Hugging Face router base URL |
+| `HF_MODELS_CACHE_TTL_MS` | Model availability cache lifetime |
+| `HF_MODELS_TIMEOUT_MS` | Model discovery timeout |
+| `HF_ROUTING_POLICY` | Optional fastest or cheapest provider-selection policy |
+| `HF_*_MODEL_ID` and `HF_*_PROVIDER` | Repository ID overrides and optional provider pinning |
 | `LLM_TIMEOUT_MS` | Upstream request timeout |
 | `LLM_MAX_PER_SECOND` | Shared request pacing per provider |
 | `KNOWN_INSTALL_TOKEN_HASHES` | Comma-separated SHA-256 hashes of authorized install tokens |
@@ -125,24 +125,25 @@ LLM_MAX_PER_SECOND=5
 KNOWN_INSTALL_TOKEN_HASHES=
 VALKEY_URL=redis://localhost:6379
 
-MOONSHOT_API_KEY=
-MOONSHOT_BASE_URL=https://api.moonshot.ai/v1
-ZHIPU_API_KEY=
-ZHIPU_BASE_URL=https://api.z.ai/api/paas/v4
-DEEPSEEK_API_KEY=
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-QWEN_BASE_URL=
-QWEN_API_KEY=
-QWEN_ALLOW_ANONYMOUS=false
+HF_TOKEN=
+HF_BASE_URL=https://router.huggingface.co/v1
+HF_MODELS_CACHE_TTL_MS=300000
+HF_MODELS_TIMEOUT_MS=10000
+HF_ROUTING_POLICY=
+HF_KIMI_PROVIDER=
+HF_GLM_51_PROVIDER=
+HF_GLM_53_PROVIDER=
+HF_DEEPSEEK_PROVIDER=
+HF_QWEN_PROVIDER=
 
-OPENAI_COMPAT_BASE_URL=
-OPENAI_COMPAT_API_KEY=
+HF_KIMI_MODEL_ID=moonshotai/Kimi-K2.6
+HF_GLM_51_MODEL_ID=zai-org/GLM-5.1
+HF_GLM_53_MODEL_ID=zai-org/GLM-5.3
+HF_DEEPSEEK_MODEL_ID=deepseek-ai/DeepSeek-V4.1-Flash
+HF_QWEN_MODEL_ID=Qwen/Qwen3.8-27B
 
-KIMI_MODEL_ID=kimi-k2.6
-GLM_51_MODEL_ID=glm-5.1
-GLM_53_MODEL_ID=glm-5.3
-DEEPSEEK_MODEL_ID=deepseek-flash
-QWEN_MODEL_ID=Qwen/Qwen3.8-27B
+
+
 
 RATE_LIMIT_FAST_PER_MINUTE=120
 RATE_LIMIT_STANDARD_PER_MINUTE=60
@@ -203,11 +204,11 @@ Inference Providers are usage-based. A single token consolidates authentication,
 
 ## Provider compatibility notes
 
-- **Kimi K2.6:** the adapter accepts OpenAI-compatible multimodal content-part arrays, including `image_url`; official Kimi API supports image and video content. Third-party vLLM/SGLang deployments may support a narrower subset, so verify image/video payload types against the chosen endpoint. Thinking mode is enabled by default by the official API.
-- **GLM-5.1:** the current Z.ai API guide uses `thinking: {"type":"enabled"}` and supports streaming and structured JSON output. The registry enables thinking but leaves any reasoning-effort override unset. **GLM-5.3:** the published API guidance specifies `thinking: {"type":"enabled"}` and `reasoning_effort` values `low`, `high`, or `max` (default `max`); the registry currently applies `max`.
-- **DeepSeek V4.1 Flash:** the legacy `DEEPSEEK_API_KEY` remains the credential fallback. The current API model ID is `deepseek-flash` (served by V4.1 Flash); the canonical Susie ID remains `deepseek-v4.1-flash`. The adapter uses the documented base URL `https://api.deepseek.com` and enables thinking with `reasoning_effort: high`.
-- **Qwen3.8-27B:** set `QWEN_BASE_URL` to the OpenAI-compatible server's base URL (normally including `/v1`). The upstream Hugging Face/vLLM model ID is `Qwen/Qwen3.8-27B`; the adapter sends Qwen's `chat_template_kwargs` and `reasoning_effort: xhigh` defaults. Ollama-compatible servers may require a different model tag and may ignore Qwen-specific template fields. Anonymous local endpoints require explicit `QWEN_ALLOW_ANONYMOUS=true`.
-- **Gateway routing:** setting `OPENAI_COMPAT_BASE_URL` takes precedence over direct provider endpoints and uses `OPENAI_COMPAT_API_KEY`; the gateway must recognize each configured upstream model ID.
+
+
+| `HF_MODELS_CACHE_TTL_MS` | Model availability cache lifetime |
+| `HF_MODELS_TIMEOUT_MS` | Model discovery timeout |
+| `HF_ROUTING_POLICY` | Optional fastest or cheapest provider-selection policy |
 
 Provider model IDs and special payload parameters are intentionally configurable rather than guessed. Validate them with real provider credentials before production rollout.
 
@@ -237,7 +238,7 @@ Tests cover Hugging Face repository mapping, provider routing options, live mode
 | `400 MODEL_NOT_ALLOWED` | Request uses an unsupported model ID | Use one of the five canonical IDs |
 | `503 PROVIDER_NOT_CONFIGURED` | Provider key or endpoint is missing | Configure the selected provider's server-side variables |
 | `502 AI_PROVIDER_ERROR` | Provider returned an upstream error or invalid JSON | Check provider availability and the configured upstream model ID; never log credentials |
-| Model appears disabled | Required key or base URL is missing | Check the Render environment variable names and redeploy |
+| Model appears disabled | HF_TOKEN missing, model not served, or discovery unavailable | Check token, model ID and Hugging Face router status |
 | No real-time notifications | WebSocket upgrade blocked or token invalid | Confirm WSS proxy support and Bearer authentication |
 | Cache seems stale | Provider/model/prompt combination matches an earlier response | Check model ID and prompt; cache keys are model-specific |
 | Extension cannot reach API | Incorrect `susie.serverUrl` or server unavailable | Check the setting and `/health` |
