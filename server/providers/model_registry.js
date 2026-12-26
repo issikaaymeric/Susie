@@ -1,4 +1,4 @@
-const HF_BASE_URL = (process.env.HF_BASE_URL || 'https://router.huggingface.co/v1').replace(/\\/+$/, '');
+const HF_BASE_URL = (process.env.HF_BASE_URL || 'https://router.huggingface.co/v1').replace(/\/+$/, '');
 const AVAILABILITY_TTL_MS = Number(process.env.HF_MODELS_CACHE_TTL_MS) || 5 * 60 * 1000;
 let availabilityCache = { expiresAt: 0, ids: new Set(), checked: false };
 
