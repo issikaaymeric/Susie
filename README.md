@@ -174,7 +174,7 @@ Existing installations should move their previous backend URL value to `susie.se
 
 The extension generates a cryptographically random per-install token and stores it in VS Code `SecretStorage`. Every REST request and WebSocket connection sends `Authorization: Bearer <install-token>`.
 
-The server hashes the token with SHA-256 and compares the hash against `KNOWN_INSTALL_TOKEN_HASHES`. Raw tokens are never stored or logged. To register an installation:
+The server hashes the token with SHA-256 and compares the hash against `KNOWN_INSTALL_TOKEN_HASHES`. Raw tokens are never stored or logged. To register an installation, run **Susie: Copy Install Token Hash** from the Command Palette. The SHA-256 hash is copied to the clipboard; add that hash to the server environment. The raw token remains in SecretStorage.
 
 ```bash
 printf %s "YOUR_INSTALL_TOKEN" | sha256sum
@@ -182,7 +182,7 @@ printf %s "YOUR_INSTALL_TOKEN" | sha256sum
 
 Add the resulting hash (not the raw token) to `KNOWN_INSTALL_TOKEN_HASHES` in the server environment and restart/redeploy the service.
 
-Use **Command Palette → Susie: Rotate Install Token** to generate a new token. Register its SHA-256 hash on the server before removing the old hash. Rotation invalidates the previous token once its hash is removed.
+Use **Command Palette → Susie: Rotate Install Token** to generate a new token. The new hash is copied to the clipboard. Register it on the server before removing the old hash. Rotation invalidates the previous token once its hash is removed.
 
 ## Cache and real-time notifications
 
