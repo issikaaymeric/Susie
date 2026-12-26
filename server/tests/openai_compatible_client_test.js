@@ -127,6 +127,8 @@ describe('Hugging Face inference adapter', () => {
       ),
     ).rejects.toMatchObject({
       message: 'LLM_UPSTREAM_HTTP_429',
+      code: 'LLM_UPSTREAM_HTTP_ERROR',
+      upstreamStatus: 429,
       statusCode: 503,
     });
 

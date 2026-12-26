@@ -10,7 +10,11 @@ function getLimiter(provider) {
 function parseJsonContent(content) {
   if (typeof content !== 'string') return content;
   const cleaned = content.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, '');
-  try { return JSON.parse(cleaned); } catch { throw new Error('LLM_INVALID_JSON_RESPONSE'); }
+  try { return JSON.parse(cleaned); } catch {
+    const error = new Error('LLM_INVALID_JSON_RESPONSE');
+    error.code = 'LLM_INVALID_JSON_RESPONSE';
+    throw error;
+  }
 }
 export class ProviderConfigurationError extends Error {
   constructor(model) { super('Hugging Face is not configured for model: ' + model); this.code = 'PROVIDER_NOT_CONFIGURED'; this.statusCode = 503; }
@@ -34,12 +38,18 @@ export async function completeWithMetadata(prompt, options = {}) {
   }));
   if (!response.ok) {
     const error = new Error('LLM_UPSTREAM_HTTP_' + response.status);
+    error.code = 'LLM_UPSTREAM_HTTP_ERROR';
+    error.upstreamStatus = response.status;
     error.statusCode = response.status === 429 ? 503 : 502;
     throw error;
   }
   const data = await response.json();
   const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== 'string' || !content.trim()) throw new Error('LLM_EMPTY_RESPONSE');
+  if (typeof content !== 'string' || !content.trim()) {
+    const error = new Error('LLM_EMPTY_RESPONSE');
+    error.code = 'LLM_EMPTY_RESPONSE';
+    throw error;
+  }
   return { result: parseJsonContent(content), model: resolved.id, provider: resolved.provider };
 }
 /** SSE streaming adapter for callers that need token deltas. */
