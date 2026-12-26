@@ -12,6 +12,8 @@ export function isKnownInstallTokenHash(hash) {
   return allowed.includes(hash.toLowerCase());
 }
 export async function authMiddleware(request, reply) {
+  const path = request.url.split('?')[0];
+  if ((request.method === 'GET' || request.method === 'HEAD') && (path === '/' || path === '/health')) return;
   const hash = getInstallTokenHashFromRequest(request);
   if (!hash || !isKnownInstallTokenHash(hash)) {
     reply.status(401).send({ error: 'UNAUTHORIZED', message: 'Install token is not registered.' });

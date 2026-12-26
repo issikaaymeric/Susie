@@ -18,6 +18,12 @@ describe('authenticated model API', () => {
     expect(missing.statusCode).toBe(401);
     expect(unknown.statusCode).toBe(401);
   });
+  it('allows unauthenticated health checks', async () => {
+    const health = await app.inject({ method: 'GET', url: '/health' });
+    const rootProbe = await app.inject({ method: 'HEAD', url: '/' });
+    expect(health.statusCode).toBe(200);
+    expect(rootProbe.statusCode).toBe(200);
+  });
   it('returns the canonical model catalog and marks models as requiring a token', async () => {
     const response = await app.inject({ method: 'GET', url: '/v1/models', headers: { authorization: 'Bearer ' + token } });
     expect(response.statusCode).toBe(200);
