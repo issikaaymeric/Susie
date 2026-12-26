@@ -138,8 +138,8 @@ OPENAI_COMPAT_API_KEY=
 KIMI_MODEL_ID=kimi-k2.6
 GLM_51_MODEL_ID=glm-5.1
 GLM_53_MODEL_ID=glm-5.3
-DEEPSEEK_MODEL_ID=deepseek-v4.1-flash
-QWEN_MODEL_ID=qwen3.8-27b
+DEEPSEEK_MODEL_ID=deepseek-flash
+QWEN_MODEL_ID=Qwen/Qwen3.8-27B
 
 RATE_LIMIT_FAST_PER_MINUTE=120
 RATE_LIMIT_STANDARD_PER_MINUTE=60
@@ -192,10 +192,10 @@ Long-running task notifications use a Valkey pub/sub channel scoped to the SHA-2
 
 ## Provider compatibility notes
 
-- **Kimi K2.6:** the adapter uses OpenAI-compatible chat completions. Text requests are supported by this integration; image content should be sent using the provider's documented multimodal content-part schema and verified against the live account before enabling vision workflows.
-- **GLM-5.1 / GLM-5.3:** reasoning/thinking parameter names and accepted values vary by API version and account. The adapter exposes optional reasoning fields, but leave them unset until verified against the current Z.ai API documentation and live credentials.
-- **DeepSeek V4.1 Flash:** the legacy `DEEPSEEK_API_KEY` remains the credential fallback. Confirm the exact upstream model identifier for the account and override `DEEPSEEK_MODEL_ID` if required.
-- **Qwen3.8-27B:** set `QWEN_BASE_URL` to the OpenAI-compatible server's base URL (normally including `/v1`). For Ollama, vLLM or another local server, ensure its chat-completions route and model identifier match the configured values. Anonymous local endpoints require explicit `QWEN_ALLOW_ANONYMOUS=true`.
+- **Kimi K2.6:** the adapter accepts OpenAI-compatible multimodal content-part arrays, including `image_url`; official Kimi API supports image and video content. Third-party vLLM/SGLang deployments may support a narrower subset, so verify image/video payload types against the chosen endpoint. Thinking mode is enabled by default by the official API.
+- **GLM-5.1:** the current Z.ai model page lists text-only input, streaming and structured JSON output, and describes multiple thinking modes; confirm the exact account-specific API fields before enabling a reasoning override. **GLM-5.3:** the published API guidance specifies `thinking: {"type":"enabled"}` and `reasoning_effort` values `low`, `high`, or `max` (default `max`); the registry currently applies `max`.
+- **DeepSeek V4.1 Flash:** the legacy `DEEPSEEK_API_KEY` remains the credential fallback. The current API model ID is `deepseek-flash` (served by V4.1 Flash); the canonical Susie ID remains `deepseek-v4.1-flash`. The adapter uses the documented base URL `https://api.deepseek.com` and enables thinking with `reasoning_effort: high`.
+- **Qwen3.8-27B:** set `QWEN_BASE_URL` to the OpenAI-compatible server's base URL (normally including `/v1`). The upstream Hugging Face/vLLM model ID is `Qwen/Qwen3.8-27B`; the adapter sends Qwen's `chat_template_kwargs` and `reasoning_effort: xhigh` defaults. Ollama-compatible servers may require a different model tag and may ignore Qwen-specific template fields. Anonymous local endpoints require explicit `QWEN_ALLOW_ANONYMOUS=true`.
 - **Gateway routing:** setting `OPENAI_COMPAT_BASE_URL` takes precedence over direct provider endpoints and uses `OPENAI_COMPAT_API_KEY`; the gateway must recognize each configured upstream model ID.
 
 Provider model IDs and special payload parameters are intentionally configurable rather than guessed. Validate them with real provider credentials before production rollout.
