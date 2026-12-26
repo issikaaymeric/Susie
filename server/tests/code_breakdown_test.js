@@ -13,13 +13,13 @@ describe('codeBreakdownService', () => {
  });
  it('validates and caches the selected model response', async () => {
   cache.get.mockResolvedValue(null);
-  completeWithMetadata.mockResolvedValue({ result: { summary: 'Found one issue', issues: [{ line: 0, message: 'Unused variable', severity: 'warning' }] }, model: 'deepseek-v4.1-flash', provider: 'deepseek' });
+  completeWithMetadata.mockResolvedValue({ result: { summary: 'Found one issue', issues: [{ line: 0, message: 'Unused variable', severity: 'warning' }] }, model: 'deepseek-v4.1-flash', provider: 'huggingface' });
   const result = await codeBreakdownService({ code: 'let x = 1;', language: 'javascript' });
   expect(result.issues).toHaveLength(1); expect(result.model).toBe('deepseek-v4.1-flash');
-  expect(cache.set).toHaveBeenCalledWith('code-breakdown', 'javascript:let x = 1;', expect.objectContaining({ summary: 'Found one issue' }), undefined, 'deepseek', 'deepseek-v4.1-flash');
+  expect(cache.set).toHaveBeenCalledWith('code-breakdown', 'javascript:let x = 1;', expect.objectContaining({ summary: 'Found one issue' }), undefined, 'huggingface', 'deepseek-v4.1-flash');
  });
  it('throws when the provider response fails schema validation', async () => {
-  cache.get.mockResolvedValue(null); completeWithMetadata.mockResolvedValue({ result: { summary: 'missing issues field' }, model: 'deepseek-v4.1-flash', provider: 'deepseek' });
+  cache.get.mockResolvedValue(null); completeWithMetadata.mockResolvedValue({ result: { summary: 'Found one issue', issues: [{ line: 0, message: 'Unused variable', severity: 'fatal' }] }, model: 'deepseek-v4.1-flash', provider: 'huggingface' });
   await expect(codeBreakdownService({ code: 'x', language: 'javascript' })).rejects.toThrow();
  });
 });

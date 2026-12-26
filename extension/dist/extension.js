@@ -357,51 +357,27 @@ var require_chatViewProvider = __commonJS({
   }
 });
 
-// src/auth/secretStorage.js
-var require_secretStorage = __commonJS({
-  "src/auth/secretStorage.js"(exports2, module2) {
-    var crypto = require("crypto");
-    var TOKEN_KEY = "susie.installToken";
-    async function getOrCreateInstallToken2(context) {
-      const existing = await context.secrets.get(TOKEN_KEY);
-      if (existing) {
-        return existing;
-      }
-      const token = crypto.randomBytes(32).toString("hex");
-      await context.secrets.store(TOKEN_KEY, token);
-      return token;
-    }
-    module2.exports = { getOrCreateInstallToken: getOrCreateInstallToken2, TOKEN_KEY };
-  }
-});
-
 // src/client/apiClient.js
 var require_apiClient = __commonJS({
   "src/client/apiClient.js"(exports2, module2) {
     var ApiClient2 = class {
-      /**
-       * @param {{ baseUrl: string, installToken: string, timeoutMs?: number, maxRetries?: number }} options
-       */
-      constructor({ baseUrl, installToken, timeoutMs = 15e3, maxRetries = 2 }) {
+      constructor({ baseUrl, installToken, defaultModel = "deepseek-v4.1-flash", taskModels = {}, timeoutMs = 45e3, maxRetries = 2 }) {
         this.baseUrl = baseUrl.replace(/\/+$/, "");
         this.installToken = installToken;
+        this.defaultModel = defaultModel;
+        this.taskModels = taskModels;
         this.timeoutMs = timeoutMs;
         this.maxRetries = maxRetries;
       }
-      /**
-       * @param {string} token
-       */
       setInstallToken(token) {
         this.installToken = token;
       }
-      /**
-       * Parses a backend error response into a clear, user-facing message.
-       * Falls back gracefully if the body isn't the structured JSON we expect.
-       *
-       * @param {number} status
-       * @param {string} rawBody
-       * @returns {Error}
-       */
+      setDefaultModel(model) {
+        this.defaultModel = model;
+      }
+      modelFor(action) {
+        return this.taskModels[action] || this.defaultModel;
+      }
       parseErrorBody(status, rawBody) {
         let parsed;
         try {
@@ -409,148 +385,168 @@ var require_apiClient = __commonJS({
         } catch {
           parsed = null;
         }
-        if (parsed?.error === "AI_PROVIDER_ERROR") {
-          const err2 = new Error("The AI provider is temporarily unavailable. Please try again in a moment.");
-          err2.code = "AI_PROVIDER_ERROR";
-          err2.status = status;
-          return err2;
-        }
-        if (parsed?.message) {
-          const err2 = new Error(parsed.message);
-          err2.code = parsed.code ?? parsed.error;
-          err2.status = status;
-          return err2;
-        }
-        const err = new Error(`Backend error ${status}: ${rawBody || "no response body"}`);
+        const err = new Error(parsed?.message || (parsed?.error === "PROVIDER_NOT_CONFIGURED" ? "The selected AI model is not configured on the server." : parsed?.error === "MODEL_NOT_ALLOWED" ? "The selected AI model is not allowed." : "Backend error " + status));
+        err.code = parsed?.code || parsed?.error;
         err.status = status;
         return err;
       }
-      /**
-       * @param {number} status
-       * @returns {boolean}
-       */
-      isRetryableStatus(status) {
-        return status === 502 || status === 503 || status === 504;
+      async getModels() {
+        const response = await fetch(this.baseUrl + "/v1/models", { headers: { Authorization: "Bearer " + this.installToken } });
+        if (!response.ok) throw this.parseErrorBody(response.status, await response.text().catch(() => ""));
+        return response.json();
       }
-      /**
-       * @param {string} path
-       * @param {object} body
-       * @param {AbortSignal} [externalSignal]
-       * @returns {Promise<any>}
-       */
       async post(path, body, externalSignal) {
         let lastError;
         for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
-          if (externalSignal?.aborted) {
-            throw new Error("Cancelled by caller");
-          }
+          if (externalSignal?.aborted) throw new Error("Cancelled by caller");
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(new Error("Request timed out")), this.timeoutMs);
           const onExternalAbort = () => controller.abort(new Error("Cancelled by caller"));
-          if (externalSignal) {
-            externalSignal.addEventListener("abort", onExternalAbort);
-          }
+          externalSignal?.addEventListener("abort", onExternalAbort);
           try {
-            const response = await fetch(`${this.baseUrl}${path}`, {
+            const response = await fetch(this.baseUrl + path, {
               method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${this.installToken}`
-              },
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + this.installToken },
               body: JSON.stringify(body),
               signal: controller.signal
             });
             if (!response.ok) {
-              const errorBody = await response.text().catch(() => "");
-              const err = this.parseErrorBody(response.status, errorBody);
-              if (this.isRetryableStatus(response.status) && attempt < this.maxRetries) {
+              const err = this.parseErrorBody(response.status, await response.text().catch(() => ""));
+              if ([502, 503, 504].includes(response.status) && attempt < this.maxRetries) {
                 lastError = err;
-                const backoffMs = 500 * 2 ** attempt;
-                await new Promise((resolve) => setTimeout(resolve, backoffMs));
+                await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
                 continue;
               }
               throw err;
             }
             return await response.json();
           } catch (err) {
-            if (err.name === "AbortError") {
-              throw err;
-            }
-            if (attempt >= this.maxRetries) {
-              throw err;
-            }
+            if (err.name === "AbortError" || externalSignal?.aborted) throw err;
+            if (attempt >= this.maxRetries) throw err;
             lastError = err;
           } finally {
             clearTimeout(timeout);
-            if (externalSignal) {
-              externalSignal.removeEventListener("abort", onExternalAbort);
-            }
+            externalSignal?.removeEventListener("abort", onExternalAbort);
           }
         }
         throw lastError;
       }
-      /**
-       * @param {string} code
-       * @param {string} language
-       * @param {AbortSignal} [signal]
-       */
       codeBreakdown(code, language, signal) {
-        return this.post("/api/code-breakdown", { code, language }, signal);
+        return this.post("/api/code-breakdown", { code, language, model: this.modelFor("codeBreakdown") }, signal);
       }
-      /**
-       * @param {string} code
-       * @param {string} language
-       * @param {AbortSignal} [signal]
-       */
       codeCorrection(code, language, signal) {
-        return this.post("/api/code-correction", { code, language }, signal);
+        return this.post("/api/code-correction", { code, language, model: this.modelFor("codeCorrection") }, signal);
       }
-      /**
-       * @param {string} codePrefix
-       * @param {string} language
-       * @param {AbortSignal} [signal]
-       */
       autocomplete(codePrefix, language, signal) {
-        return this.post("/api/autocomplete", { codePrefix, language }, signal);
+        return this.post("/api/autocomplete", { codePrefix, language, model: this.modelFor("autocomplete") }, signal);
       }
-      /**
-       * @param {{ role: 'user' | 'assistant', content: string }[]} messages
-       * @param {AbortSignal} [signal]
-       */
       chat(messages, signal) {
-        return this.post("/api/chatbot", { messages }, signal);
+        return this.post("/api/chatbot", { messages, model: this.modelFor("chat") }, signal);
       }
     };
     module2.exports = { ApiClient: ApiClient2 };
   }
 });
 
+// src/auth/secretStorage.js
+var require_secretStorage = __commonJS({
+  "src/auth/secretStorage.js"(exports2, module2) {
+    var crypto2 = require("crypto");
+    var TOKEN_KEY2 = "susie.installToken";
+    async function getOrCreateInstallToken2(context) {
+      const existing = await context.secrets.get(TOKEN_KEY2);
+      if (existing) return existing;
+      const token = crypto2.randomBytes(32).toString("hex");
+      await context.secrets.store(TOKEN_KEY2, token);
+      return token;
+    }
+    module2.exports = { getOrCreateInstallToken: getOrCreateInstallToken2, TOKEN_KEY: TOKEN_KEY2 };
+  }
+});
+
 // src/extension.js
 var vscode = require("vscode");
+var crypto = require("crypto");
 var { registerDiagnosticsProvider } = require_diagnosticsProvider();
 var { registerCodeActionProvider } = require_codeActionProvider();
 var { registerChatViewProvider } = require_chatViewProvider();
-var { getOrCreateInstallToken } = require_secretStorage();
 var { ApiClient } = require_apiClient();
+var { getOrCreateInstallToken, TOKEN_KEY } = require_secretStorage();
+var MODEL_IDS = ["kimi-k2.6", "glm-5.1", "glm-5.3", "deepseek-v4.1-flash", "qwen3.8-27b"];
 async function activate(context) {
   const config = vscode.workspace.getConfiguration("susie");
-  const baseUrl = config.get("serverUrl", "http://127.0.0.1:3000");
+  const baseUrl = config.get("serverUrl", "https://susie-w9xo.onrender.com");
   const installToken = await getOrCreateInstallToken(context);
-  console.log("[DEBUG] install token:", installToken);
-  const apiClient = new ApiClient({ baseUrl, installToken });
-  const diagnosticsDisposable = registerDiagnosticsProvider(context, apiClient);
-  const codeActionDisposable = registerCodeActionProvider(context, apiClient);
-  const chatViewDisposable = registerChatViewProvider(context, apiClient);
-  context.subscriptions.push(diagnosticsDisposable, codeActionDisposable, chatViewDisposable);
-  context.subscriptions.push(
-    vscode.commands.registerCommand("susie.rotateToken", async () => {
-      await context.secrets.delete("susie.installToken");
-      const newToken = await getOrCreateInstallToken(context);
-      apiClient.setInstallToken(newToken);
-      vscode.window.showInformationMessage("Install token rotated.");
-    })
-  );
-  console.log("[susie] activated");
+  const configuredDefault = config.get("defaultModel", "deepseek-v4.1-flash");
+  const selectedModel = context.workspaceState.get("selectedModel", configuredDefault);
+  const taskModels = config.get("taskModels", {});
+  const apiClient = new ApiClient({ baseUrl, installToken, defaultModel: selectedModel, taskModels });
+  context.subscriptions.push(registerDiagnosticsProvider(context, apiClient), registerCodeActionProvider(context, apiClient), registerChatViewProvider(context, apiClient));
+  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  status.command = "susie.selectModel";
+  status.tooltip = "Select Susie AI model";
+  status.text = "$(hubot) Susie: " + selectedModel;
+  status.show();
+  context.subscriptions.push(status);
+  const refreshStatus = async () => {
+    try {
+      const response = await apiClient.getModels();
+      const selected = (response.data || []).find((m) => m.id === apiClient.defaultModel);
+      status.text = "$(hubot) Susie: " + (selected?.label || apiClient.defaultModel);
+      status.tooltip = selected?.enabled ? "Active model: " + selected.label : "Selected model is not enabled on the server";
+    } catch {
+      status.text = "$(hubot) Susie: Offline";
+      status.tooltip = "Could not retrieve enabled models from Susie server";
+    }
+  };
+  await refreshStatus();
+  context.subscriptions.push(vscode.commands.registerCommand("susie.selectModel", async () => {
+    try {
+      const response = await apiClient.getModels();
+      const models = (response.data || []).filter((model) => MODEL_IDS.includes(model.id));
+      const enabled = models.filter((model) => model.enabled);
+      if (!enabled.length) {
+        vscode.window.showWarningMessage("No AI models are configured on the Susie server yet.");
+        return;
+      }
+      const choice = await vscode.window.showQuickPick(enabled.map((model) => ({
+        label: model.label,
+        description: model.provider + " \xB7 " + model.tier,
+        detail: "Available",
+        id: model.id,
+        picked: model.id === apiClient.defaultModel
+      })), { placeHolder: "Choose the model for this workspace" });
+      if (!choice) return;
+      apiClient.setDefaultModel(choice.id);
+      await context.workspaceState.update("selectedModel", choice.id);
+      status.text = "$(hubot) Susie: " + choice.label;
+      status.tooltip = "Active model: " + choice.label;
+      vscode.window.showInformationMessage("Susie model set to " + choice.label);
+    } catch (err) {
+      vscode.window.showErrorMessage("Unable to load models: " + err.message);
+    }
+  }));
+  const copyTokenHash = async (token) => {
+    const hash = crypto.createHash("sha256").update(token).digest("hex");
+    await vscode.env.clipboard.writeText(hash);
+  };
+  context.subscriptions.push(vscode.commands.registerCommand("susie.copyInstallTokenHash", async () => {
+    const token = await context.secrets.get(TOKEN_KEY);
+    if (!token) {
+      vscode.window.showErrorMessage("No install token is stored yet.");
+      return;
+    }
+    await copyTokenHash(token);
+    vscode.window.showInformationMessage("Install-token SHA-256 hash copied. Add it to KNOWN_INSTALL_TOKEN_HASHES on the server.");
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("susie.rotateToken", async () => {
+    const token = crypto.randomBytes(32).toString("hex");
+    await context.secrets.store(TOKEN_KEY, token);
+    apiClient.setInstallToken(token);
+    await copyTokenHash(token);
+    vscode.window.showInformationMessage("Install token rotated. Its SHA-256 hash was copied; register it on the server before making further requests.");
+  }));
+  console.log("[Susie] Extension activated.");
 }
 function deactivate() {
 }

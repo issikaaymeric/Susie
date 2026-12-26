@@ -31,7 +31,7 @@ describe('notifyUserService', () => {
     await notifyUserService('abc123hash', { type: 'job_complete', message: 'Analysis finished' });
 
     expect(mockPublish).toHaveBeenCalledWith(
-      'mistral-assistant:notify:abc123hash',
+      'susie:notify:abc123hash',
       expect.stringContaining('"type":"job_complete"')
     );
   });
@@ -42,10 +42,10 @@ describe('notifyUserService', () => {
 
     const unsubscribe = await subscribeToUserNotifications('abc123hash', onMessage);
 
-    expect(mockSubscribe).toHaveBeenCalledWith('mistral-assistant:notify:abc123hash');
+    expect(mockSubscribe).toHaveBeenCalledWith('susie:notify:abc123hash');
 
     await unsubscribe();
-    expect(mockUnsubscribe).toHaveBeenCalledWith('mistral-assistant:notify:abc123hash');
+    expect(mockUnsubscribe).toHaveBeenCalledWith('susie:notify:abc123hash');
     expect(mockDisconnect).toHaveBeenCalled();
   });
 });
